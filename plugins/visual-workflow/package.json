@@ -1,6 +1,6 @@
 {
   "name": "dsh-visual-workflow",
-  "version": "0.10.22",
+  "version": "0.10.34",
   "type": "module",
   "description": "用流程图设计和运行智能体任务，查看进度并在需要时暂停或继续。",
   "license": "MIT",
@@ -79,7 +79,7 @@
     "vitest": "^4.1.8"
   },
   "scripts": {
-    "test:recovery": "node --test tests/tool-recovery.test.js tests/patch-topology.test.js tests/model-selection.test.js tests/model-selection.native.test.js",
+    "test:recovery": "node --test tests/*.test.js",
     "typecheck": "tsc -p tsconfig.host.json --noEmit && tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.test.json && tsc -p tsconfig.test.client.json",
     "build": "node scripts/build.mjs",
     "test": "vitest run --pool=threads",

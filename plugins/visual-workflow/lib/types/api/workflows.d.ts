@@ -10,6 +10,8 @@ export declare class WorkflowEndpoints extends VisualWorkflowApiBase {
     }): Promise<unknown>;
     /** Read registered workspace roots through the host registry capability. */
     listWorkspaces(): Promise<unknown>;
+    getInstanceWorkspace(args: { id?: unknown; sessionId?: unknown; kind?: unknown }): Promise<InstanceWorkspaceState>;
+    setInstanceWorkspace(args: { id?: unknown; sessionId?: unknown; kind?: unknown; workspaceId?: unknown; directory?: unknown }): Promise<InstanceWorkspaceState>;
     /**
      * 创建新主会话端点（「开启新会话」一次性动作：从模板创建实例时先新建主会话，
      * 实例绑定该新会话 id）。
@@ -19,6 +21,7 @@ export declare class WorkflowEndpoints extends VisualWorkflowApiBase {
      */
     createSession(args: {
         sessionId?: unknown;
+        workspaceId?: unknown;
         workspacePath?: unknown;
     }): Promise<unknown>;
     getWorkflow(args: {
@@ -67,4 +70,11 @@ export declare class WorkflowEndpoints extends VisualWorkflowApiBase {
     private withServiceManager;
     /** 校验可选工作区路径（存在且为目录；空值返回 undefined；异常转 400）。 */
     private checkedWorkspacePath;
+}
+
+export interface InstanceWorkspaceState {
+    sessionId: string;
+    directory: string | null;
+    canSwitch: boolean;
+    workspace: { id: string; title: string; directory: string } | null;
 }

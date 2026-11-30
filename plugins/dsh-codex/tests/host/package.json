@@ -1,0 +1,16 @@
+{
+  "name": "dsh-codex-native-registry-fixture",
+  "private": true,
+  "type": "module",
+  "description": "Optional real DSH registry fixture; no model or user account is required.",
+  "dependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-scope": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-tool-executor-native": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.1"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-tool-fs": "^0.2.2-rc.1"
+  }
+}

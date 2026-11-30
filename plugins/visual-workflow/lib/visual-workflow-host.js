@@ -239,7 +239,7 @@ export class VisualWorkflowHost extends Service {
      *   - 角色提示词段 + 开关过滤。
      * 因在 `agent/created`（agents.create 发布、首轮组装之前串行 await）执行，
      * 四类贡献在首轮即可见——修复「系统提示词/工具第二轮才更新」的同源时序 BUG。
-     * 单个贡献失败则跳过（其余照装），返回的 disposer 为已成功安装贡献的合并撤销。
+     * 工具白名单失败会阻止创建并撤销已装贡献；其它辅助贡献失败按局部降级处理。
      */
     installChildScope(childCtx, agentId) {
         const contributions = [
@@ -256,7 +256,11 @@ export class VisualWorkflowHost extends Service {
                 if (typeof dispose === 'function')
                     disposers.push(dispose);
             }
-            catch {
+            catch (error) {
+                if (contribution === this.childToolFilter.contribution) {
+                    for (const dispose of disposers.reverse()) dispose();
+                    throw error;
+                }
                 // 单个贡献因 childCtx 形状不符失败：跳过（其余照装），功能局部降级
             }
         }
@@ -274,8 +278,9 @@ export class VisualWorkflowHost extends Service {
             if (typeof disposeToolFilter === 'function')
                 disposers.push(disposeToolFilter);
         }
-        catch {
-            // 重装失败：工具可见性退回继承面，不阻断其余贡献
+        catch (error) {
+            for (const dispose of disposers.reverse()) dispose();
+            throw error;
         }
         return () => {
             for (const dispose of disposers) {
@@ -312,11 +317,11 @@ export class VisualWorkflowHost extends Service {
      *
      * 【0.1.7-rc.1 取证】事件名与 payload 见 `src/host/events.d.ts` 的 `agent/created` 条目；
      * 官方对该事件**按序 await 监听器，且监听器抛错会让创建失败**（dsh-agent/lib/index.js
-     * L579 的 `ctx.serial`），故本处理器全程同步且不抛错（贡献安装由 installChildScope
-     * 逐项 try/catch 隔离）。根 Agent 创建（source='startup'）同样触发本事件：此时
+     * L579 的 `ctx.serial`），故角色恢复与工具边界必须在本处理器返回前装配完成。
+     * 根 Agent 创建（source='startup'）同样触发本事件：此时
      * `peekPending()` 为空且 `childPromptStates` 无该 id → 直接返回，无副作用。
      */
-    onAgentCreated(payload) {
+    async onAgentCreated(payload) {
         // 卸载后不再安装任何新贡献：dispose() 已清空 childScopeDisposers 且不再遍历，
         // 此时安装的监听器持有 childCtx 与其子树却永远没有撤销点（泄漏到进程结束）。
         if (this._disposed)
@@ -332,12 +337,30 @@ export class VisualWorkflowHost extends Service {
             return;
         this.modelSelection.selectAgent(agent, agentId);
         // 状态优先级：仍在 withPending（首建）→ 用本次 pending；否则用首建持久化的对应该子代理状态（重发布/恢复）
-        const state = this.childPrompt.peekPending() ?? this.childPromptStates.get(agentId);
+        let state = this.childPrompt.peekPending() ?? this.childPromptStates.get(agentId);
+        if (!state) {
+            // A fresh host has no childPromptStates map. Native messaging can
+            // cold-resume a checkpointed worker before wf_run_node is called.
+            // Restore its composition before this agent/created hook returns.
+            const entry = this.orchestrator.runForChild(agentId);
+            const meta = this.orchestrator.childMetaFor(agentId);
+            if (entry && meta) {
+                const flow = await this.orchestrator.currentResolvedFlow(entry);
+                const node = flow.nodes.find(item => item.id === meta.nodeId && item.kind === 'agent');
+                if (!node) throw new Error(`无法恢复子智能体 ${agentId} 的节点角色`);
+                const restored = await this.runner.recoveryComposition({ sessionId: entry.snapshot.sessionId,
+                    flowId: entry.snapshot.flowId, mode: entry.snapshot.mode, node });
+                state = restored.promptState;
+                this.childToolFilter.remember(agentId, restored.tools);
+                if (restored.selection) this.modelSelection.remember(agentId, restored.selection);
+                this.modelSelection.selectAgent(agent, agentId);
+            }
+        }
         if (!state)
             return; // 非视觉工作流子代理（既不处于首建 pending，也不是已知视觉工作流子代理）
         this.dropChildScope(agentId); // 同 id 二次发布先撤销旧装配，防重复
         // 用 withPending 包裹，使 contribution 读到该 state（首建嵌套于 runner 的 pending，取最内层值）
-        void this.childPrompt.withPending(state, async () => {
+        this.childPrompt.withPending(state, () => {
             const dispose = this.installChildScope(childCtx, agentId);
             if (typeof dispose === 'function')
                 this.childScopeDisposers.set(agentId, dispose);
@@ -598,6 +621,7 @@ export class VisualWorkflowHost extends Service {
         this.ctx.on('agent/created', (payload) => this.onAgentCreated(payload));
         this.ctx.on('agent/disposed', (payload) => this.onAgentDisposed(payload));
         this.ctx.on('agent/status', (payload) => this.onAgentStatus(payload));
+        this.ctx.on('session/event', (session, event) => this.checkpointSessionEvent(session, event));
         // 0.1.2 适配：rc.2 的 registerContinuableSetup 已从官方移除。每子代理作用域装配改为
         // 由 host 监听 `agent/created`（0.1.7 前名为 `agent/session-start`；子代理创建窗口内
         // 串行 await 触发）提前安装四类贡献（见 onAgentCreated / installChildScope），
@@ -751,6 +775,19 @@ export class VisualWorkflowHost extends Service {
         this.ctx.effect(() => () => this.dispose(), 'visualWorkflowHost.dispose');
         this.ctx.logger.info(`[visual-workflow] host service ready at ${this.config.dataDir}`);
     }
+    checkpointSessionEvent(session, event) {
+        if (!['todo/write', 'team/member', 'team/task', 'team/message/queued', 'team/message/delivered',
+            'agent/inbox/spliced', 'user/message', 'assistant/message', 'turn/end'].includes(event.type) || this._disposed) return;
+        let owner = session.id, entry;
+        const seen = new Set();
+        while (owner && !seen.has(owner)) {
+            seen.add(owner);
+            entry = this.orchestrator.activeRunForSession(owner) ?? this.orchestrator.runForChild(owner);
+            if (entry) break;
+            owner = owner === session.id ? session.header?.parentSession : this.agents.getChildAgent(owner)?.session?.header?.parentSession;
+        }
+        if (entry) void this.orchestrator.requestCheckpoint(entry);
+    }
     /**
      * 播种内置父代理模板（幂等）：模板库中没有任何 kind==='parent' 模板时写入一条。
      *
@@ -801,6 +838,10 @@ export class VisualWorkflowHost extends Service {
             // 运行实例骨架（instance 召回）：只暴露当前会话正在运行的实例——历史 run 与其他
             // 会话的实例没有取数路径。取数走编排器的语义化查询，工具层不触达运行表。
             getActiveRunFlow: (sessionId) => this.orchestrator.activeRunFlow(sessionId),
+            getActiveRunSnapshot: (sessionId) => {
+                const entry = this.orchestrator.activeRunForSession(sessionId);
+                return entry ? this.orchestrator.runSnapshot(entry.snapshot.id) : null;
+            },
             // 注：勘察工具只做静态资产盘点，因此不注入可用工具总清单（节点工具集只由 presetId
             // 决定）、工具开关全量清单与运行态探针——工作流实例事实由运行期编排指令提供。
             // preset/模型清单的官方服务投影与 GUI 生态端点共用同一实现（ecosystem-directory），

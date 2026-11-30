@@ -1,8 +1,8 @@
 # Custom DSH 插件
 
-面向官方 DSH `0.2.2-rc.1` 插件加载器的独立插件包。各服务端入口已打包为可直接加载的文件，不依赖 `@agent-studio/studio-core` 或其他 Agent Studio 私有运行时；前端资源也随插件提供。本仓库是插件源码与发布文件的唯一维护来源，Studio 的插件目录通过软链接引用本仓库的 `plugins/`；可视化工作流使用其独立发布构建产物。
+本仓库提供适用于 DSH `0.2.2-rc.1` 的插件，包含服务端入口和前端资源。
 
-仓库根目录本身可作为 OpenCode 模型服务插件安装；其他插件以独立包放在 `plugins/` 子目录中。可视化工作流插件随仓库发布在 `plugins/visual-workflow/`，不再依赖另一个 Git 仓库。
+仓库根目录可作为 OpenCode 模型服务插件安装；其他插件以独立包放在 `plugins/` 子目录中。
 
 ## 当前插件
 
@@ -19,6 +19,7 @@
 - `plugins/web-search`：可配置的网页搜索。
 - `plugins/chrome-devtools`：接入 Chrome DevTools，提供页面检查、浏览器操作与截图工具。
 - `plugins/plugin-preview`：真实手机/桌面浏览器模式，在加载 DSH 前配置 Chrome UA、触控与 DPR，核验状态并显示真实截图；支持布局视口与 UI 风格设计 skill。
+- `plugins/prompt-studio`：提示词工坊，支持标签检索、画布布局编辑、提示词生成和导出。
 
 仓库根目录提供 OpenCode 插件的 DSH 包入口，可直接通过 DSH 的插件安装界面添加本仓库。命令行安装时使用 `dsh plugin --profile <配置名> add -w git+ssh://git@github.com/Little-W/custom-dsh-plugin.git`。其他插件从 `plugins/<插件目录>` 单独安装，避免把无关功能一起启用。所有包都保留各自的 DSH manifest、界面资源和运行时依赖。
 

@@ -69,6 +69,8 @@ window.__ModuleLoader__.load({
 		const EP_CREATE_SESSION = "createSession";
 		/** Registered workspace list for choosing a new-session cwd. */
 		const EP_LIST_WORKSPACES = "listWorkspaces";
+		const EP_GET_INSTANCE_WORKSPACE = "getInstanceWorkspace";
+		const EP_SET_INSTANCE_WORKSPACE = "setInstanceWorkspace";
 		/** 模板列表端点名（角色/任务/数据库三类共用）。 */
 		const EP_LIST_TEMPLATES = "listTemplates";
 		/** 保存模板。 */
@@ -1532,12 +1534,16 @@ window.__ModuleLoader__.load({
 				outputs: ["ctx-out", "flow-out"]
 			},
 			task: {
-				inputs: [],
+				inputs: ["ctx-in"],
+				outputs: ["ctx-out"]
+			},
+			resource: {
+				inputs: ["ctx-in"],
 				outputs: ["ctx-out"]
 			},
 			step: {
-				inputs: ["flow-in"],
-				outputs: ["flow-out"]
+				inputs: ["ctx-in", "flow-in"],
+				outputs: ["ctx-out", "flow-out"]
 			},
 			database: {
 				inputs: [],
@@ -1545,10 +1551,10 @@ window.__ModuleLoader__.load({
 			},
 			start: {
 				inputs: [],
-				outputs: ["flow-out"]
+				outputs: ["ctx-out", "flow-out"]
 			},
 			end: {
-				inputs: ["flow-in"],
+				inputs: ["ctx-in", "flow-in"],
 				outputs: []
 			},
 			pause: {
@@ -1874,8 +1880,8 @@ window.__ModuleLoader__.load({
 					...sourceAssetId === "" ? {} : { sourceAssetId }
 				};
 			}
-			if (node.kind === "task") return {
-				kind: "task",
+			if (node.kind === "task" || node.kind === "resource") return {
+				kind: node.kind,
 				data,
 				name: String(data.label ?? ""),
 				nodeId: node.id
@@ -1948,7 +1954,9 @@ window.__ModuleLoader__.load({
 					kind: "workflow",
 					data: {
 						name: flow.name,
-						description: flow.description
+						description: flow.description,
+						instanceId: flow.id,
+						sessionId: flow.sessionId
 					},
 					name: flow.name
 				} : null;
@@ -2023,7 +2031,9 @@ window.__ModuleLoader__.load({
 					kind: "service",
 					data: {
 						name: service.name,
-						description: service.description
+						description: service.description,
+						instanceId: service.id,
+						sessionId: service.sessionId
 					},
 					name: service.name
 				} : null;
@@ -2330,6 +2340,7 @@ window.__ModuleLoader__.load({
 					mode: "mode1",
 					name,
 					description: "",
+					meta: { dataPortsVersion: 1 },
 					revision: 0,
 					nodes: [],
 					lines: [],
@@ -2468,6 +2479,7 @@ window.__ModuleLoader__.load({
 					mode,
 					name,
 					description: "",
+					meta: { dataPortsVersion: 1 },
 					revision: 0,
 					nodes: [],
 					lines: [],
@@ -3186,6 +3198,7 @@ window.__ModuleLoader__.load({
 					sessionId,
 					name,
 					description: "",
+					meta: { dataPortsVersion: 1 },
 					revision: 0,
 					nodes: [],
 					lines: [],
@@ -3491,7 +3504,7 @@ window.__ModuleLoader__.load({
 			*  资产态与模板态同口径（用户裁决）：画布内容先转实例再运行；资产详情只提供
 			*  模式/名称/描述/元参数，节点与连线一律取当前画布（编辑中的草稿即事实源）。
 			*/
-			const createInstanceFromCanvas = (0, react.useCallback)(async (afterCreate, selectedWorkspacePath) => {
+			const createInstanceFromCanvas = (0, react.useCallback)(async (afterCreate, selectedWorkspace) => {
 				if (state.currentKind === "workflow" || state.currentKind === "service") {
 					const saved = await saveCanvas();
 					return state.currentKind === "workflow" ? saved : null;
@@ -3500,7 +3513,7 @@ window.__ModuleLoader__.load({
 				const template = instanceSourceOf(state);
 				if (!template) return null;
 				const { newSession } = newSessionOptionsOf(state);
-				if (newSession && !selectedWorkspacePath) {
+				if (newSession && !selectedWorkspace) {
 					try {
 						const result = await remote.call(EP_LIST_WORKSPACES);
 						const workspaces = Array.isArray(result) ? result.flatMap((item) => {
@@ -3525,7 +3538,7 @@ window.__ModuleLoader__.load({
 								title: t.workspaceSelectTitle,
 								message: t.workspaceSelectMessage,
 								workspaces,
-								onWorkspaceSelected: (directory) => createInstanceFromCanvas(afterCreate, directory)
+								onWorkspaceSelected: (workspace) => createInstanceFromCanvas(afterCreate, workspace)
 							}
 						});
 					} catch (error) {
@@ -3537,7 +3550,8 @@ window.__ModuleLoader__.load({
 				if (newSession) try {
 					const created = await remote.call(EP_CREATE_SESSION, {
 						sessionId: state.sessionId,
-						workspacePath: selectedWorkspacePath
+						workspaceId: selectedWorkspace?.id,
+						workspacePath: selectedWorkspace?.directory
 					});
 					targetSessionId = String(created?.sessionId ?? "");
 					if (!targetSessionId) throw new Error(t.sessionCreateFailed);
@@ -4424,7 +4438,7 @@ window.__ModuleLoader__.load({
 				injectToolSections: true,
 				groupId: null
 			});
-			if (kind === "task" || kind === "step") data.content = "";
+			if (kind === "task" || kind === "step" || kind === "resource") data.content = "";
 			if (kind === "database") Object.assign(data, {
 				description: "",
 				dbType: "local",
@@ -4735,7 +4749,7 @@ window.__ModuleLoader__.load({
 			"proxy"
 		]);
 		/** 数据类节点 kind（任务描述/数据库来源；按 (n-1) 列分布在主干两旁）。 */
-		const DATA_KINDS = /* @__PURE__ */ new Set(["task", "database"]);
+		const DATA_KINDS = /* @__PURE__ */ new Set(["task", "resource", "database"]);
 		/**
 		* 布局诊断文案（LayoutResult.warnings）：布局是 lib 层纯函数、不引词典，调用方按需消费。
 		* 文案集中在模块级纯函数（同一语义只有一处本体），变量只作为参数注入。
@@ -5190,7 +5204,7 @@ window.__ModuleLoader__.load({
 				return target.position.x >= source.position.x + size.w + gap || Math.abs(target.position.x - source.position.x) < 48 && target.position.y >= source.position.y + size.h + 8;
 			}) && lines.every((line) => {
 				const source = byId.get(owner(line.source)), target = byId.get(owner(line.target));
-				if (!source || !target || source.kind !== "task" && source.kind !== "database") return true;
+				if (!source || !target || source.kind !== "task" && source.kind !== "resource" && source.kind !== "database") return true;
 				const gap = target.position.y - source.position.y - groupCardSizeOf(source).h;
 				return Math.abs(source.position.x - target.position.x) >= 48 || gap < 0 || gap >= 64;
 			})) return nodes;
@@ -5204,13 +5218,13 @@ window.__ModuleLoader__.load({
 			};
 			for (const node of visible.filter((n) => participating.has(n.id))) add(main, base.colOf.get(node.id) ?? 0, node);
 			const support = visible.filter((n) => !participating.has(n.id));
-			for (const node of support.filter((n) => n.kind === "task" || n.kind === "database")) {
+			for (const node of support.filter((n) => n.kind === "task" || n.kind === "resource" || n.kind === "database")) {
 				const linked = lines.filter((l) => l.source === node.id && rankOf.has(owner(l.target)));
 				const phaseTargets = linked.filter((line) => byId.get(owner(line.target))?.kind !== "parent");
 				const targets = (phaseTargets.length ? phaseTargets : linked).map((line) => rankOf.get(owner(line.target)));
 				add(headers, targets.length ? Math.min(...targets) - 1 : -1, node);
 			}
-			for (const node of support.filter((n) => n.kind !== "task" && n.kind !== "database")) {
+			for (const node of support.filter((n) => n.kind !== "task" && n.kind !== "resource" && n.kind !== "database")) {
 				const incoming = lines.filter((l) => owner(l.target) === node.id).flatMap((l) => rankOf.has(owner(l.source)) ? [rankOf.get(owner(l.source))] : []);
 				const rank = incoming.length ? Math.min(...incoming) + 1 : 0;
 				const reviewOnly = lines.some((line) => owner(line.target) === node.id && line.sourceHandle === "flow-out");
@@ -6321,6 +6335,15 @@ window.__ModuleLoader__.load({
 				scheduleGeometryAutoSave,
 				t
 			]);
+			const placeExperienceNode = (0, react.useCallback)((experience, position) => {
+				const current = stateRef.current;
+				if (!current.currentId || !experience?.id || !experience.active) return;
+				const id = `resource-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+				const parts = [["主题", experience.taskType], ["职责", experience.responsibility], ["适用情形", experience.situation], ["触发条件", experience.trigger], ["原则", experience.principle], ["建议", experience.recommendedAction], ["不适用情形", experience.exclusions], ["来源", experience.evidence]].filter(([, value]) => value && (Array.isArray(value) ? value.length : true)).map(([label, value]) => `## ${label}\n${Array.isArray(value) ? value.join("\n") : value}`);
+				const node = { id, kind: "resource", position, data: { label: experience.responsibility || experience.taskType || experience.id, content: experience.knowledgeKind ? String(experience.content ?? "") : parts.join("\n\n"), knowledgeId: experience.id, knowledgeKind: experience.knowledgeKind, experienceType: experience.experienceType, injectionMode: "full" } };
+				node.position = vacantNodePosition({ id, ...position, ...groupCardSizeOf(node) }, layoutBoxesOf(current.canvas.nodes, groupCardSizeOf));
+				history.remember(); dispatch({ type: "NODE_ADDED", node }); dispatch({ type: "SELECT_NODE", id }); scheduleGeometryAutoSave();
+			}, [dispatch, history, scheduleGeometryAutoSave]);
 			const copyToProxy = (0, react.useCallback)(() => {
 				const current = stateRef.current;
 				const node = current.canvas.nodes.find((item) => item.id === current.selection.nodeId);
@@ -6435,6 +6458,7 @@ window.__ModuleLoader__.load({
 				removeLine,
 				placeTemplateNode,
 				placeRoleAssetNode,
+				placeExperienceNode,
 				placeParentNode,
 				placeStageNode,
 				placeGroupNode,
@@ -6464,6 +6488,7 @@ window.__ModuleLoader__.load({
 				placeGroupNode,
 				placeParentNode,
 				placeRoleAssetNode,
+				placeExperienceNode,
 				placeStageNode,
 				placeTemplateIntoGroup,
 				placeTemplateNode,
@@ -7688,7 +7713,8 @@ window.__ModuleLoader__.load({
 				pickFiles: (0, react.useCallback)((picked) => {
 					if (picked.length === 0) return;
 					const resolvePath = resolveFilePath ?? legacyFilePathOf;
-					const paths = picked.map(resolvePath).filter((path) => path !== "");
+					const paths = picked.map(file => editorData?.kind === "resource" ? hostFilePathOf(file) ?? (typeof file.path === "string" ? file.path.trim() : "") : resolvePath(file)).filter((path) => path !== "");
+					if (editorData?.kind === "resource" && paths.length < picked.length) notify("error", t.resourceFileUnavailable);
 					if (paths.length === 0) return;
 					const base = String(editorData?.data?.content ?? "").trimEnd();
 					patchEditor({ content: base ? `${base}\n${paths.join("\n")}` : paths.join("\n") });
@@ -8521,8 +8547,18 @@ window.__ModuleLoader__.load({
 		// src/client/components/canvas/geometry.ts
 		const GRAPH_MIN_ZOOM = .2;
 		const GRAPH_MAX_ZOOM = 2.5;
-		function portAnchor(node, _handle, side, _activeHandles = []) {
-			const size = nodeSizeOf(node), fraction = .5;
+		function portGroups(handles) {
+			return [handles.filter(handle => handle.startsWith("flow-")), handles.filter(handle => !handle.startsWith("flow-"))].filter(group => group.length);
+		}
+		function portFraction(handles, handle) {
+			const groups = portGroups(handles);
+			return groups.length < 2 ? .5 : handle.startsWith("flow-") ? .32 : .68;
+		}
+		function portAnchor(node, handle, side, _activeHandles = [], mode = "mode1") {
+			const def = HANDLES[node.kind] ?? HANDLES.agent;
+			let handles = side === "left" || side === "top" ? def.inputs : def.outputs;
+			if (mode === "mode1" && (node.kind === "start" || node.kind === "end")) handles = handles.filter(item => item.startsWith("flow-"));
+			const size = nodeSizeOf(node), fraction = portFraction(handles, handle);
 			if (side === "top" || side === "bottom") return {
 				x: node.position.x + size.w * fraction,
 				y: node.position.y + (side === "bottom" ? size.h : 0)
@@ -8532,7 +8568,7 @@ window.__ModuleLoader__.load({
 				y: node.position.y + size.h * fraction
 			};
 		}
-		function edgeRoutingScene(edges, byId, memberGroups, labels) {
+		function edgeRoutingScene(edges, byId, memberGroups, labels, mode = "mode1") {
 			const prepared = edges.flatMap((edge) => {
 				const source = byId.get(edge.source), target = byId.get(edge.target);
 				if (!source || !target) return [];
@@ -8616,8 +8652,8 @@ window.__ModuleLoader__.load({
 			return {
 				inputs: prepared.map(({ edge, source, target, sourceOwner, targetOwner, sourceSide, targetSide }) => {
 					const sourceAxis = sourceSide === "bottom" ? 1 : 0, targetAxis = targetSide === "top" ? 1 : 0;
-					const start = memberGroups.has(source.id) ? memberAnchor(sourceOwner, source.id, edge.sourceHandle) : portAnchor(source, edge.sourceHandle, sourceSide, [...activeHandles.get(`${source.id}:${sourceSide}`) ?? []]);
-					const end = memberGroups.has(target.id) ? memberAnchor(targetOwner, target.id, edge.targetHandle) : portAnchor(target, edge.targetHandle, targetSide, [...activeHandles.get(`${target.id}:${targetSide}`) ?? []]);
+					const start = memberGroups.has(source.id) ? memberAnchor(sourceOwner, source.id, edge.sourceHandle) : portAnchor(source, edge.sourceHandle, sourceSide, [...activeHandles.get(`${source.id}:${sourceSide}`) ?? []], mode);
+					const end = memberGroups.has(target.id) ? memberAnchor(targetOwner, target.id, edge.targetHandle) : portAnchor(target, edge.targetHandle, targetSide, [...activeHandles.get(`${target.id}:${targetSide}`) ?? []], mode);
 					const sourceSlot = connectionSlot(source.id, edge.sourceHandle, sourceSide), targetSlot = connectionSlot(target.id, edge.targetHandle, targetSide);
 					const sourceOffset = sourceSlot.offset, targetOffset = targetSlot.offset;
 					const label = conditionLabel(edge.condition, labels);
@@ -8653,8 +8689,8 @@ window.__ModuleLoader__.load({
 				connectedPorts: prepared.flatMap(({ edge, sourceSide, targetSide }) => [`${edge.source}:${edge.sourceHandle}:${sourceSide}`, `${edge.target}:${edge.targetHandle}:${targetSide}`])
 			};
 		}
-		function routedEdgeGeometry(edges, byId, memberGroups, labels, previous) {
-			const { inputs, boxes } = edgeRoutingScene(edges, byId, memberGroups, labels);
+		function routedEdgeGeometry(edges, byId, memberGroups, labels, previous, mode) {
+			const { inputs, boxes } = edgeRoutingScene(edges, byId, memberGroups, labels, mode);
 			return routeOrthogonalEdges(inputs, boxes, previous);
 		}
 		/** 接点垂直位置（百分比）：db 最上、ctx 上、flow 下。 */
@@ -8906,7 +8942,7 @@ window.__ModuleLoader__.load({
 		}
 		// src/client/components/canvas/use-edge-routes.ts
 		/** Keep routing off the pointer/render thread; coalesce requests and discard obsolete graph results. */
-		function useEdgeRoutes(edges, byId, members, labels, documentKey = "", dragging = false, routingRevision = 0) {
+		function useEdgeRoutes(edges, byId, members, labels, documentKey = "", dragging = false, routingRevision = 0, mode = "mode1") {
 			const enabled = typeof Worker !== "undefined" && true;
 			const [result, setResult] = (0, react.useState)(null);
 			const [failed, setFailed] = (0, react.useState)(false);
@@ -8943,13 +8979,14 @@ window.__ModuleLoader__.load({
 					} : e;
 				});
 			}, [edges, interaction]);
-			const scene = (0, react.useMemo)(() => edgeRoutingScene(routingEdges, byId, members, labels), [
+			const scene = (0, react.useMemo)(() => edgeRoutingScene(routingEdges, byId, members, labels, mode), [
 				routingEdges,
 				byId,
 				members,
 				labels.pass,
 				labels.fail,
 				labels.content,
+				mode,
 				routingRevision
 			]);
 			if (!dragging) idleScene.current = scene;
@@ -9085,7 +9122,7 @@ window.__ModuleLoader__.load({
 						routingRevision
 					};
 				}
-				const next = routedEdgeGeometry(edges, byId, members, labels, synchronous.current);
+				const next = routedEdgeGeometry(edges, byId, members, labels, synchronous.current, mode);
 				synchronous.current = next;
 				return next;
 			}, [
@@ -9135,10 +9172,10 @@ window.__ModuleLoader__.load({
 			const def = HANDLES[kind] ?? HANDLES.agent;
 			if (kind === "start") return {
 				left: [],
-				right: ["flow-out"]
+				right: mode === "mode2" ? ["flow-out", "ctx-out"] : ["flow-out"]
 			};
 			if (kind === "end") return {
-				left: ["flow-in"],
+				left: mode === "mode2" ? ["flow-in", "ctx-in"] : ["flow-in"],
 				right: []
 			};
 			const inputs = (def.inputs ?? []).filter((handle) => !(mode === "mode1" && kind === "end" && handle === "ctx-in"));
@@ -9164,7 +9201,7 @@ window.__ModuleLoader__.load({
 				const presetLabel = String(copy.nodeMetaPreset);
 				out.push(`${modelLabel}：${String(data.model ?? "").trim() || "—"}`);
 				out.push(`${presetLabel}：${copy.modeName(data.presetId ?? null)}`);
-			} else if (kind === "task") {
+			} else if (kind === "task" || kind === "resource") {
 				const content = clip(String(data.content ?? ""), 56);
 				if (content.trim()) out.push(content);
 			} else if (kind === "subgraph") {
@@ -9202,28 +9239,30 @@ window.__ModuleLoader__.load({
 				isProxy ? "is-proxy" : "",
 				locked ? "is-locked" : ""
 			].filter(Boolean).join(" ");
-			const handleEl = (available, side) => {
+			const handleEl = (handles, side) => portGroups(handles).map((available) => {
 				if (!available.length) return null;
-				const handle = available.find((h) => h.startsWith("flow-")) ?? available[0];
+				const handle = available[0];
+				const category = handle.startsWith("flow-") ? "flow" : "data";
+				const fraction = `${portFraction(handles, handle) * 100}%`;
 				const dir = handle.endsWith("-out") ? "out" : "in";
 				const connected = available.some((h) => connectedHandles?.includes(`|${node.id}:${h}:${side}|`));
 				const style = side === "top" || side === "bottom" ? {
-					left: "50%",
+					left: fraction,
 					[side]: -6
 				} : {
-					top: "50%",
+					top: fraction,
 					[side]: -6
 				};
 				return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: `wf-graph__handle is-side-${side} is-${dir}${connected ? " is-connected" : ""}`,
+					className: `wf-graph__handle is-side-${side} is-${dir} is-port-${category}${connected ? " is-connected" : ""}`,
 					style,
 					"data-handle": handle,
 					"data-handles": available.join(" "),
 					"data-port-side": side,
-					title: dir === "in" ? String(copy.nodeKinds.input) : String(copy.nodeKinds.output),
+					title: `${category === "flow" ? copy.flowPort : copy.dataPort} · ${dir === "in" ? copy.nodeKinds.input : copy.nodeKinds.output}`,
 					onPointerDown: (event) => onHandlePointerDown(event, node.id, handle)
-				}, side);
-			};
+				}, `${side}-${category}`);
+			});
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 				className: `wf-graph__node${dragging ? " is-dragging" : ""}${dimmed ? " is-runtime-dimmed" : ""}`,
 				"data-wf-node-id": node.id,
@@ -9298,23 +9337,28 @@ window.__ModuleLoader__.load({
 			const size = nodeSizeOf(node);
 			const portEl = (side) => {
 				const input = side === "left" || side === "top";
-				const available = input ? ["ctx-in", "flow-in"] : ["flow-out"];
+				const handles = input ? ["ctx-in", "flow-in"] : ["flow-out"];
+				return portGroups(handles).map(available => {
+				const handle = available[0];
+				const category = handle.startsWith("flow-") ? "flow" : "data";
+				const fraction = `${portFraction(handles, handle) * 100}%`;
 				const connected = available.some((h) => connectedHandles?.includes(`|${node.id}:${h}:${side}|`));
 				return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: `wf-graph__handle is-side-${side} is-${input ? "in" : "out"}${connected ? " is-connected" : ""}`,
+					className: `wf-graph__handle is-side-${side} is-${input ? "in" : "out"} is-port-${category}${connected ? " is-connected" : ""}`,
 					style: side === "left" || side === "right" ? {
-						top: "50%",
+						top: fraction,
 						[side]: -6
 					} : {
-						left: "50%",
+						left: fraction,
 						[side]: -6
 					},
-					"data-handle": input ? "flow-in" : "flow-out",
+					"data-handle": handle,
 					"data-handles": available.join(" "),
 					"data-port-side": side,
-					title: String(input ? copy.nodeKinds.input : copy.nodeKinds.output),
-					onPointerDown: (event) => onHandlePointerDown(event, node.id, input ? "flow-in" : "flow-out")
-				}, side);
+					title: `${category === "flow" ? copy.flowPort : copy.dataPort} · ${input ? copy.nodeKinds.input : copy.nodeKinds.output}`,
+					onPointerDown: (event) => onHandlePointerDown(event, node.id, handle)
+				}, `${side}-${category}`);
+				});
 			};
 			const memberIds = [...new Set(node.data.memberIds ?? [])];
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
@@ -9391,7 +9435,7 @@ window.__ModuleLoader__.load({
 										})]
 									}) : null,
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: `wf-graph__handle is-in wf-graph__handle--target wf-graph__handle--mini wf-graph__handle--member-db-in${connectedHandles?.includes(`|${member.id}:db-in:left|`) ? " is-connected" : ""}`,
+										className: `wf-graph__handle is-in is-port-data wf-graph__handle--target wf-graph__handle--mini wf-graph__handle--member-db-in${connectedHandles?.includes(`|${member.id}:db-in:left|`) ? " is-connected" : ""}`,
 										"data-handle": "db-in",
 										title: "db-in",
 										onPointerDown: (event) => {
@@ -9400,7 +9444,7 @@ window.__ModuleLoader__.load({
 										}
 									}),
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: `wf-graph__handle is-in wf-graph__handle--target wf-graph__handle--mini wf-graph__handle--member-ctx-in${connectedHandles?.includes(`|${member.id}:ctx-in:left|`) ? " is-connected" : ""}`,
+										className: `wf-graph__handle is-in is-port-data wf-graph__handle--target wf-graph__handle--mini wf-graph__handle--member-ctx-in${connectedHandles?.includes(`|${member.id}:ctx-in:left|`) ? " is-connected" : ""}`,
 										"data-handle": "ctx-in",
 										title: "ctx-in",
 										onPointerDown: (event) => {
@@ -10185,9 +10229,6 @@ window.__ModuleLoader__.load({
 			const [connectionDraft, setConnectionDraft] = (0, react.useState)(null);
 			const connectionRef = (0, react.useRef)(connectionDraft);
 			connectionRef.current = connectionDraft;
-			const [drawingChannel, setDrawingChannel] = (0, react.useState)("flow");
-			const drawingChannelRef = (0, react.useRef)(drawingChannel);
-			drawingChannelRef.current = drawingChannel;
 			const connectionCallbacks = (0, react.useRef)({
 				onConnect,
 				onConnectionRejected
@@ -10226,7 +10267,7 @@ window.__ModuleLoader__.load({
 				pass: copy.lineTypePass,
 				fail: copy.lineTypeFail,
 				content: copy.lineTypeContent
-			}, props.documentKey, !!draggingNode && nodeDragMoved.current, props.routingRevision);
+			}, props.documentKey, !!draggingNode && nodeDragMoved.current, props.routingRevision, mode);
 			const portConnections = (0, react.useMemo)(() => {
 				const map = /* @__PURE__ */ new Map();
 				for (const key of connectedPorts) {
@@ -10475,7 +10516,7 @@ window.__ModuleLoader__.load({
 			const finishConnection = (0, react.useCallback)((target) => {
 				const draft = connectionRef.current;
 				if (!draft) return;
-				const connection = connectPorts(draft.port, target, "rounded", drawingChannelRef.current);
+				const connection = connectPorts(draft.port, target, "rounded");
 				clearConnection();
 				if (connection) connectionCallbacks.current.onConnect(connection);
 				else connectionCallbacks.current.onConnectionRejected();
@@ -10819,31 +10860,12 @@ window.__ModuleLoader__.load({
 						onDelete: () => props.onNodeDelete?.(actionNode.id),
 						onClose: () => setNodeToolbarHidden(true)
 					}) : null,
-					!readOnly ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					!readOnly && connecting ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: "wf-drawing-options",
 						role: "group",
 						"aria-label": copy.newConnectionType,
 						onPointerDown: (event) => event.stopPropagation(),
 						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: copy.newConnectionType }),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								"aria-pressed": drawingChannel === "flow",
-								onClick: () => setDrawingChannel("flow"),
-								children: copy.lineTypeFlow
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								"aria-pressed": drawingChannel === "ctx",
-								onClick: () => setDrawingChannel("ctx"),
-								children: copy.lineTypeContext
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								"aria-pressed": drawingChannel === "db",
-								onClick: () => setDrawingChannel("db"),
-								children: copy.lineTypeDatabase
-							}),
 							connecting ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("small", { children: copy.drawingHint }) : null
 						]
 					}) : null,
@@ -10878,8 +10900,7 @@ window.__ModuleLoader__.load({
 							["is-pass", copy.legendPass],
 							["is-content", copy.legendContent],
 							["is-fail", copy.legendFail],
-							["is-ctx", copy.lineTypeContext],
-							["is-db", copy.lineTypeDatabase]
+							["is-ctx", copy.dataPort]
 						].map(([kind, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
 							viewBox: "0 0 36 12",
 							"aria-hidden": "true",
@@ -11299,7 +11320,7 @@ window.__ModuleLoader__.load({
 			] });
 		}
 		// src/client/components/panels/inspector/task-form.tsx
-		function TaskForm({ data, copy, onPatch, onFilesPicked, heading, contentLabel }) {
+		function TaskForm({ data, copy, onPatch, onFilesPicked, heading, contentLabel, isResource }) {
 			const fileInputRef = (0, react.useRef)(null);
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", { children: heading ?? copy.nodeKinds.task }),
@@ -11308,10 +11329,11 @@ window.__ModuleLoader__.load({
 					copy,
 					onPatch
 				}),
+				isResource ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, { label: copy.resourceInjectionMode, children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", { value: data.injectionMode === "reference" ? "reference" : "full", onChange: event => onPatch({ injectionMode: event.target.value }), children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", { value: "full", children: copy.resourceInjectionFull }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", { value: "reference", children: copy.resourceInjectionReference })] }) }) : null,
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(TextAreaField, {
 					label: contentLabel ?? copy.taskContent,
 					value: data.content,
-					placeholder: copy.taskContent,
+					placeholder: contentLabel ?? copy.taskContent,
 					minHeight: 180,
 					onChange: (value) => onPatch({ content: value })
 				}),
@@ -11913,8 +11935,8 @@ window.__ModuleLoader__.load({
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
 					label: copy.lineChannel,
 					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-						value: channel,
-						onChange: (event) => onPatch({ channel: event.target.value }),
+						value: channel === "flow" ? "flow" : "data",
+						onChange: (event) => onPatch({ channel: event.target.value === "flow" ? "flow" : availableChannels?.includes("ctx") ? "ctx" : "db" }),
 						children: [
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
 								value: "flow",
@@ -11922,14 +11944,9 @@ window.__ModuleLoader__.load({
 								children: copy.lineTypeFlow
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-								value: "ctx",
-								disabled: availableChannels && !availableChannels.includes("ctx"),
-								children: copy.lineTypeContext
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-								value: "db",
-								disabled: availableChannels && !availableChannels.includes("db"),
-								children: copy.lineTypeDatabase
+								value: "data",
+								disabled: availableChannels && !availableChannels.includes("ctx") && !availableChannels.includes("db"),
+								children: copy.dataPort
 							})
 						]
 					})
@@ -11991,7 +12008,98 @@ window.__ModuleLoader__.load({
 				}) : null
 			] });
 		}
-		function WorkflowForm({ data, copy, isService, flowMeta, onPatch }) {
+		function InstanceWorkspaceSettings({ instanceId, sessionId, kind, copy, remote }) {
+		    const key = `${kind}:${sessionId}:${instanceId}`;
+		    const [state, setState] = (0, react.useState)({ key: "", value: null, error: "", loading: true });
+		    const [refresh, setRefresh] = (0, react.useState)(0);
+		    const [edit, setEdit] = (0, react.useState)(null);
+		    const identity = (0, react.useRef)(key);
+		    identity.current = key;
+		    (0, react.useEffect)(() => {
+		        let active = true, pending = false;
+		        const controller = new AbortController();
+		        setState({ key, value: null, error: "", loading: true });
+		        setEdit(null);
+		        const load = async () => {
+		            if (pending) return;
+		            pending = true;
+		            try {
+		                const [value, workspaces] = await Promise.all([
+		                    remote.call(EP_GET_INSTANCE_WORKSPACE, { id: instanceId, sessionId, kind }, { signal: controller.signal, timeoutMs: 8000 }),
+		                    remote.call(EP_LIST_WORKSPACES, {}, { signal: controller.signal, timeoutMs: 8000 })
+		                ]);
+		                if (!value || value.sessionId !== sessionId) throw new Error(copy.instanceWorkspaceInvalid);
+		                if (active) setState({ key, value: { ...value, workspaces }, error: "", loading: false });
+		            } catch (error) {
+		                if (active) setState(current => ({ key, value: current.key === key ? current.value : null, error: error instanceof Error ? error.message : String(error), loading: false }));
+		            } finally { pending = false; }
+		        };
+		        void load();
+		        const timer = setInterval(() => { if (document.visibilityState !== "hidden") void load(); }, 5000);
+		        window.addEventListener("focus", load);
+		        return () => { active = false; controller.abort(); clearInterval(timer); window.removeEventListener("focus", load); };
+		    }, [key, instanceId, sessionId, kind, remote, refresh, copy.instanceWorkspaceInvalid]);
+		    const current = state.key === key ? state : { value: null, error: "", loading: true };
+		    const value = current.value;
+		    const editing = edit?.key === key ? edit : null;
+		    const save = async () => {
+		        if (!editing || editing.saving) return;
+		        setEdit({ ...editing, saving: true, error: "" });
+		        try {
+		            const result = await remote.call(EP_SET_INSTANCE_WORKSPACE, {
+		                id: instanceId, sessionId, kind, directory: editing.directory, workspaceId: editing.workspaceId
+		            });
+		            if (identity.current !== key) return;
+		            setState(previous => ({ key, value: { ...result, workspaces: previous.value?.workspaces ?? [] }, error: "", loading: false }));
+		            setEdit(null);
+		        } catch (error) {
+		            if (identity.current === key) setEdit({ ...editing, saving: false, error: error instanceof Error ? error.message : String(error) });
+		        }
+		    };
+		    return (0, react_jsx_runtime.jsxs)("section", {
+		        className: "wf-instance-workspace", "aria-label": copy.instanceWorkspaceTitle,
+		        children: [
+		            (0, react_jsx_runtime.jsx)("h4", { children: copy.instanceWorkspaceTitle }),
+		            current.loading ? (0, react_jsx_runtime.jsx)("p", { className: "wf-hint", role: "status", children: copy.instanceWorkspaceLoading }) : null,
+		            value ? (0, react_jsx_runtime.jsxs)("dl", { children: [
+		                (0, react_jsx_runtime.jsx)("dt", { children: copy.instanceWorkspaceName }),
+		                (0, react_jsx_runtime.jsx)("dd", { children: value.workspace?.title || copy.instanceWorkspaceUnregistered }),
+		                value.workspace ? (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+		                    (0, react_jsx_runtime.jsx)("dt", { children: copy.instanceWorkspaceRoot }),
+		                    (0, react_jsx_runtime.jsx)("dd", { className: "wf-instance-workspace__path", children: value.workspace.directory })
+		                ] }) : null,
+		                (0, react_jsx_runtime.jsx)("dt", { children: copy.sessionWorkingDirectory }),
+		                (0, react_jsx_runtime.jsx)("dd", { className: "wf-instance-workspace__path", children: value.directory || copy.instanceWorkspaceUnknown })
+		            ] }) : null,
+		            current.error ? (0, react_jsx_runtime.jsx)("p", { className: "wf-hint", role: "alert", children: current.error }) : null,
+		            editing ? (0, react_jsx_runtime.jsxs)("fieldset", { className: "wf-instance-workspace__editor", disabled: editing.saving, children: [
+		                (0, react_jsx_runtime.jsx)("legend", { children: copy.instanceWorkspaceEdit }),
+		                (0, react_jsx_runtime.jsxs)("label", { children: [copy.instanceWorkspaceChoose,
+		                    (0, react_jsx_runtime.jsxs)("select", { value: editing.workspaceId, onChange: event => {
+		                        const selected = value.workspaces.find(item => item.id === event.target.value);
+		                        setEdit({ ...editing, workspaceId: event.target.value, directory: selected?.directory ?? editing.directory });
+		                    }, children: [
+		                        (0, react_jsx_runtime.jsx)("option", { value: "", children: copy.instanceWorkspaceCustom }),
+		                        ...(value.workspaces ?? []).map(item => (0, react_jsx_runtime.jsx)("option", { value: item.id, children: `${item.title} · ${item.directory}` }, item.id))
+		                    ] })
+		                ] }),
+		                (0, react_jsx_runtime.jsxs)("label", { children: [copy.sessionWorkingDirectory,
+		                    (0, react_jsx_runtime.jsx)("input", { value: editing.directory, onChange: event => setEdit({ ...editing, workspaceId: "", directory: event.target.value }), spellCheck: false })
+		                ] }),
+		                editing.error ? (0, react_jsx_runtime.jsx)("p", { className: "wf-hint", role: "alert", children: editing.error }) : null,
+		                (0, react_jsx_runtime.jsxs)("div", { className: "wf-instance-workspace__actions", children: [
+		                    (0, react_jsx_runtime.jsx)("button", { type: "button", className: "wf-btn is-ghost", onClick: () => setEdit(null), children: copy.instanceWorkspaceCancel }),
+		                    (0, react_jsx_runtime.jsx)("button", { type: "button", className: "wf-btn", disabled: !editing.directory.trim() || editing.saving, onClick: save, children: editing.saving ? copy.instanceWorkspaceSaving : copy.instanceWorkspaceSave })
+		                ] })
+		            ] }) : (0, react_jsx_runtime.jsxs)("div", { className: "wf-instance-workspace__actions", children: [
+		                (0, react_jsx_runtime.jsx)("button", { type: "button", className: "wf-btn", disabled: !value?.canSwitch, onClick: () => setEdit({ key, workspaceId: "", directory: value?.directory ?? "", saving: false, error: "" }), children: copy.instanceWorkspaceEdit }),
+		                (0, react_jsx_runtime.jsx)("button", { type: "button", className: "wf-btn is-ghost", disabled: current.loading, onClick: () => setRefresh(count => count + 1), children: copy.instanceWorkspaceRefresh })
+		            ] }),
+		            (0, react_jsx_runtime.jsx)("p", { className: "wf-hint", children: copy.instanceWorkspaceHint })
+		        ]
+		    });
+		}
+		function WorkflowForm({ data, copy, isService, flowMeta, onPatch, remote }) {
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", { children: isService ? copy.service : copy.workflow }),
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(InputField, {
@@ -11999,6 +12107,9 @@ window.__ModuleLoader__.load({
 					value: data.name,
 					onChange: (value) => onPatch({ name: value })
 				}),
+				data.instanceId && data.sessionId && remote ? (0, react_jsx_runtime.jsx)(InstanceWorkspaceSettings, {
+					key: `${data.sessionId}:${data.instanceId}`, instanceId: data.instanceId, sessionId: data.sessionId, kind: isService ? "service" : "workflow", copy, remote
+				}) : null,
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(TextAreaField, {
 					label: copy.flowDescription,
 					value: data.description,
@@ -12381,7 +12492,8 @@ window.__ModuleLoader__.load({
 							copy: t,
 							isService: editorData.kind === "service",
 							flowMeta,
-							onPatch
+							onPatch,
+							remote: props.remote
 						});
 						break;
 					case "role":
@@ -12404,6 +12516,17 @@ window.__ModuleLoader__.load({
 							onPatch,
 							onFilesPicked,
 							contentLabel: String(t.promptContent)
+						});
+						break;
+					case "resource":
+						content = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TaskForm, {
+							data,
+							copy: t,
+							onPatch,
+							onFilesPicked,
+							heading: String(t.nodeKinds.resource),
+							isResource: true,
+							contentLabel: String(t.resourceContent)
 						});
 						break;
 					case "step":
@@ -12675,7 +12798,7 @@ window.__ModuleLoader__.load({
 			]);
 			const addNode = (0, react.useCallback)((kind) => {
 				if (kind === "pause" && mode === "mode2") return;
-				const label = kind === "agent" ? copy.nodeKinds.agent : kind === "step" ? copy.nodeKinds.step : kind === "task" ? copy.nodeKinds.task : copy.nodeKinds.pause;
+				const label = copy.nodeKinds[kind] ?? kind;
 				const id = newId(kind);
 				const count = nodes.length;
 				const position = {
@@ -12697,6 +12820,7 @@ window.__ModuleLoader__.load({
 				copy.nodeKinds.agent,
 				copy.nodeKinds.pause,
 				copy.nodeKinds.task,
+				copy.nodeKinds.resource,
 				edges,
 				mode,
 				nodes
@@ -12871,6 +12995,12 @@ window.__ModuleLoader__.load({
 										onClick: () => addNode("task"),
 										children: ["+ ", String(copy.nodeKinds.task)]
 									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+										type: "button",
+										className: "wf-btn",
+										onClick: () => addNode("resource"),
+										children: ["+ ", String(copy.nodeKinds.resource)]
+									}),
 									mode === "mode1" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 										type: "button",
 										className: "wf-btn",
@@ -12986,7 +13116,15 @@ window.__ModuleLoader__.load({
 									const memberIds = (selected.data.memberIds ?? []).filter((id) => id !== memberId);
 									patchNode(selected.id, { memberIds });
 								},
-								onFilesPicked: () => {},
+								onFilesPicked: (files) => {
+									if (!selected) return;
+									const paths = files.map(file => selected.kind === "resource" ? hostFilePathOf(file) ?? (typeof file.path === "string" ? file.path.trim() : "") : legacyFilePathOf(file)).filter(Boolean);
+									if (paths.length < files.length) window.alert(String(copy.resourceFileUnavailable));
+									if (paths.length) {
+										const base = String(selected.data.content ?? "").trimEnd();
+										patchNode(selected.id, { content: base ? `${base}\n${paths.join("\n")}` : paths.join("\n") });
+									}
+								},
 								onLoadMd: () => {},
 								onLoadGroupMd: () => {},
 								onTestDb: () => {},
@@ -13105,7 +13243,7 @@ window.__ModuleLoader__.load({
 		}
 		/** 构造库内容模型（纯函数；不渲染，不读 DOM/时钟）。 */
 		function buildLibraryModel(input) {
-			const { copy: t, libTab, workflows, currentSessionId, flowTemplates, parentTemplate, roleTemplates, taskTemplates, databaseTemplates, groupTemplates, stageKinds, libSelection, onSelectWorkflow, onSelectFlowTemplate, onSelectFlowAsset, onOpenRoleAsset, onPlaceRoleAsset, onOpenExperience, onOpenPromptAsset, onSelectLib, onPlaceTemplate, onPlaceTemplateIntoGroup, onPlaceStage, onPlaceGroupFromTemplate, onPlaceParent } = input;
+			const { copy: t, libTab, workflows, currentSessionId, flowTemplates, parentTemplate, roleTemplates, taskTemplates, databaseTemplates, groupTemplates, stageKinds, libSelection, onSelectWorkflow, onSelectFlowTemplate, onSelectFlowAsset, onOpenRoleAsset, onPlaceRoleAsset, onOpenExperience, onPlaceExperience, onEditKnowledge, onOpenPromptAsset, onSelectLib, onPlaceTemplate, onPlaceTemplateIntoGroup, onPlaceStage, onPlaceGroupFromTemplate, onPlaceParent } = input;
 			const librarySource = input.librarySource === "asset" ? "asset" : "template";
 			const assets = input.assets ?? {
 				workflows: [],
@@ -13191,15 +13329,20 @@ window.__ModuleLoader__.load({
 					const retired = experiences.filter((item) => !item.active);
 					const experienceCard = (item) => card(item.id, "experience", item.id, "✦", String(item.responsibility ?? ""), truncate(String(item.principle ?? ""), 60), {
 						label: String(item.responsibility ?? ""),
-						onClick: () => onOpenExperience?.(item.id)
+						...(item.knowledgeKind ? { onEdit: () => onEditKnowledge?.(item) } : {}),
+						onClick: () => item.knowledgeKind ? onPlaceExperience?.(item, { x: 120, y: 80 }) : onOpenExperience?.(item.id),
+						...(item.active ? { onDrop: position => onPlaceExperience?.(item, position ?? { x: 120, y: 80 }) } : {})
 					});
-					const hits = (item) => hit(item.taskType, item.responsibility, item.decisionDomain, item.situation, item.trigger, item.principle, item.recommendedAction, item.evidence);
+					const hits = (item) => hit(item.topic, item.taskType, item.responsibility, item.decisionDomain, item.situation, item.trigger, item.principle, item.recommendedAction, item.evidence);
+					const knowledge = active.filter(item => item.knowledgeKind && hits(item));
+					const topics = [...new Set(knowledge.map(item => item.topic || t.knowledgeGeneral))].sort((a, b) => a.localeCompare(b));
+					for (const topic of topics) sections.push({ key: `knowledge-${topic}`, title: topic, plus: false, emptyText: t.experienceEmptyHint, cards: knowledge.filter(item => (item.topic || t.knowledgeGeneral) === topic).map(experienceCard) });
 					sections.push({
 						key: "assetExperiences",
 						title: t.experienceActiveSection,
 						plus: false,
 						emptyText: t.experienceEmptyHint,
-						cards: active.filter(hits).map(experienceCard)
+						cards: active.filter(item => !item.knowledgeKind).filter(hits).map(experienceCard)
 					});
 					sections.push(historySection(ASSET_HISTORY_SECTIONS.experience, t.experienceHistorySection, t.experienceHistoryEmpty, retired.filter(hits).map(experienceCard)));
 				} else if (libTab === "other") sections.push({
@@ -13381,7 +13524,7 @@ window.__ModuleLoader__.load({
 			const basicKinds = (section) => {
 				if (section === "parent") return ["parent"];
 				if (section === "roles") return allSections.some((item) => item.key === "parent") ? ["agent"] : ["agent", "parent"];
-				if (section === "tasks") return ["task", "step"];
+				if (section === "tasks") return ["task", "step", "resource"];
 				if (section === "databases") return ["database"];
 				if (section === "groups") return ["group", "subgraph"];
 				if (section === "stages") return props.mode === "mode1" ? [
@@ -13574,6 +13717,7 @@ window.__ModuleLoader__.load({
 												"aria-hidden": "true",
 												children: selectedTemplateIdSet.has(item.id) ? "✓" : ""
 											}) : null,
+											item.payload.onEdit ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { role: "button", tabIndex: 0, className: "wf-knowledge-edit", title: t.knowledgeEdit, "aria-label": t.knowledgeEdit, onPointerDown: event => event.stopPropagation(), onClick: event => { event.stopPropagation(); item.payload.onEdit(); }, onKeyDown: event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); item.payload.onEdit(); } }, children: "✎" }) : null,
 											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 												className: "wf-docitem__icon",
 												children: item.icon
@@ -14050,7 +14194,7 @@ window.__ModuleLoader__.load({
 							onClick: () => {
 								const handler = confirm.onWorkspaceSelected;
 								onClose();
-								handler?.(workspace.directory);
+								handler?.(workspace);
 							},
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: workspace.title }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: workspace.directory })]
 						}, workspace.id))
@@ -17363,6 +17507,7 @@ window.__ModuleLoader__.load({
 										revision: Number((currentFlow ?? currentService)?.revision ?? 0)
 									},
 									flowTemplates: state.flowTemplates,
+									remote,
 									onPatch: editor.patchEditor,
 									onDelete: () => {
 										editor.deleteEditor();
@@ -18184,6 +18329,14 @@ window.__ModuleLoader__.load({
 				},
 				onPlaceRoleAsset: placeRoleAsset,
 				onOpenExperience: (id) => editor.selectLibraryCard("experience", id),
+				onPlaceExperience: canvas.placeExperienceNode,
+				onEditKnowledge: (item) => {
+					const title = window.prompt(t.knowledgeEditTitle, item.responsibility ?? "");
+					if (title === null) return;
+					const topic = window.prompt(t.knowledgeEditTopic, item.topic ?? t.knowledgeGeneral);
+					if (topic === null) return;
+					remote.call(EP_SAVE_EXPERIENCE, { experienceId: item.id, knowledgeKind: item.knowledgeKind, expectedRevision: item.revision, patch: { title, topic } }).then(() => experiences.refresh()).catch(toastError);
+				},
 				onOpenPromptAsset: (id) => editor.selectLibraryCard("promptAsset", id),
 				onSelectLib: editor.selectLibraryCard,
 				onPlaceTemplate: canvas.placeTemplateNode,
@@ -18201,6 +18354,9 @@ window.__ModuleLoader__.load({
 				dispatch,
 				doc,
 				editor,
+				experiences,
+				remote,
+				t,
 				groupTemplates,
 				instanceRunBadges,
 				flowTemplates,
@@ -18272,7 +18428,7 @@ window.__ModuleLoader__.load({
 				onTogglePanels: togglePanels,
 				instanceOptions: newSession.options,
 				onInstanceOptionsChange: newSession.onOptionsChange,
-				onEditWorkingDirectory: currentFlow && onEditSessionDirectory ? () => onEditSessionDirectory(currentFlow.sessionId) : void 0,
+				onEditWorkingDirectory: (currentFlow ?? currentService) && onEditSessionDirectory ? () => onEditSessionDirectory((currentFlow ?? currentService).sessionId) : void 0,
 				filePathResolver
 			});
 		}
@@ -18365,6 +18521,11 @@ window.__ModuleLoader__.load({
 			assetRestoreHint: "恢复：取最新版本重新进入活跃复用面（父代理可再次召回）；需要旧版本时先恢复，再用「回滚」选择版本",
 			libTabExperience: "经验",
 			experienceActiveSection: "活跃经验",
+			knowledgeAndExperience: "知识与经验",
+			knowledgeGeneral: "通用",
+			knowledgeEdit: "修改标题和主题",
+			knowledgeEditTitle: "知识标题",
+			knowledgeEditTopic: "知识主题",
 			experienceHistorySection: "历史经验",
 			experienceHistoryEmpty: "暂无历史经验（归档后的经验会移到这里）",
 			experienceEmptyHint: "暂无经验（主体在运行中判断值得沉淀时，用 wf_experience_learn 生成入库）",
@@ -18488,6 +18649,7 @@ window.__ModuleLoader__.load({
 				parent: "父代理",
 				agent: "子代理",
 				task: "前置提示词",
+				resource: "资料",
 				step: "任务",
 				database: "数据库",
 				start: "启动",
@@ -18499,6 +18661,13 @@ window.__ModuleLoader__.load({
 				subgraph: "子图",
 				proxy: "虚拟节点"
 			},
+			flowPort: "流程端点",
+			dataPort: "资料端点",
+			resourceContent: "资料内容、路径或调用名称",
+			resourceInjectionMode: "注入方式",
+			resourceInjectionFull: "完整注入内容",
+			resourceInjectionReference: "按需读取（仅提供路径或调用名称）",
+			resourceFileUnavailable: "无法获取所选文件的路径，请手动填写工作区可访问的路径。",
 			subgraphOpen: "展开子图",
 			subgraphBack: "← 返回主图",
 			subgraphCopySuffix: "副本",
@@ -18616,12 +18785,12 @@ window.__ModuleLoader__.load({
 			groupMembers: "团队成员",
 			groupMemberHint: "把角色拖入团队内（或删除成员以移出）",
 			dynamicTeam: "动态团队",
-			dynamicTeamHint: "开启后父代理可在运行期按模块数量用 spawn_teammate 创建成员，不再依赖画布预置成员",
+			dynamicTeamHint: "开启后父代理可按任务分解补齐成员节点并统一调度；已存在的成员会保留并复用",
 			dynamicTeamLimit: "成员上限",
 			dynamicTeamLimitHint: "1..64；同时受部署层 agent-team.maxMembers 名额限制",
 			dynamicTeamLimitExceeds: "当前动态团队上限 {max} 超过子智能体并行上限 {limit}，运行时可能无法同时启动全部成员。请调整团队上限或在设置中提高子智能体并行数量上限。",
 			memberRoleTemplate: "动态成员角色模板",
-			memberRoleTemplateHint: "父代理创建成员时会把这段职责写入 spawn_teammate 的 prompt；任务本身另行下发",
+			memberRoleTemplateHint: "动态成员会接收这段通用职责及组内共享说明，具体分工和验收要求由父代理下发",
 			groupDefaultName: "团队",
 			/** 卡片右上角「交换左右连接点」按钮提示（用户批注：美化布线防交叉）。 */
 			swapPorts: "切换水平 / 垂直接点",
@@ -18635,8 +18804,8 @@ window.__ModuleLoader__.load({
 			lineUnconditional: "无条件",
 			lineType: "流转条件",
 			lineTypeFlow: "流程",
-			lineTypeContext: "任务 / 上下文",
-			lineTypeDatabase: "数据",
+			lineTypeContext: "资料",
+			lineTypeDatabase: "资料",
 			addCardsHint: "点击添加到画布，或拖到指定位置",
 			nodeQuickActions: "节点快捷操作",
 			nodeDuplicate: "复制",
@@ -18764,6 +18933,21 @@ window.__ModuleLoader__.load({
 			workspacePlaceholder: "如 D:\\work\\project（新会话工作区，须为存在的目录；留空则继承当前会话工作区）",
 			workspaceHint: "新会话工作区路径（绝对路径目录）；该路径即新会话 cwd，也是沙箱 workspace-write 根；未选择则继承当前会话工作区",
 			sessionWorkingDirectory: "工作目录",
+			instanceWorkspaceTitle: "工作区设置",
+			instanceWorkspaceName: "所属工作区",
+			instanceWorkspaceRoot: "工作区目录",
+			instanceWorkspaceLoading: "正在读取实例工作区…",
+			instanceWorkspaceUnknown: "暂时无法读取工作目录",
+			instanceWorkspaceUnregistered: "未关联已注册工作区",
+			instanceWorkspaceEdit: "切换工作目录",
+			instanceWorkspaceRefresh: "刷新",
+			instanceWorkspaceInvalid: "实例工作区信息无效，请刷新重试",
+			instanceWorkspaceChoose: "选择工作区目录",
+			instanceWorkspaceCustom: "自定义目录",
+			instanceWorkspaceCancel: "取消",
+			instanceWorkspaceSave: "保存切换",
+			instanceWorkspaceSaving: "正在切换…",
+			instanceWorkspaceHint: "切换此实例及其子会话的工作目录。请先停止运行；保留会话历史与工作流进度。所属分组及沙箱授权不随目录切换改变。",
 			workspacePickerUnavailable: "当前环境不支持官方目录选择器，无法选择工作区（未选择时将继承当前会话工作区）",
 			workspaceSelectTitle: "选择新会话工作区",
 			workspaceSelectMessage: "点击一个工作区，新会话将在该目录中创建。",
@@ -19031,6 +19215,11 @@ window.__ModuleLoader__.load({
 			assetRestoreHint: "Restore: re-enter the active reuse surface with the latest version (the parent agent can recall it again); to use an older version, restore first and then roll back",
 			libTabExperience: "Experience",
 			experienceActiveSection: "Active experience",
+			knowledgeAndExperience: "Knowledge and experience",
+			knowledgeGeneral: "General",
+			knowledgeEdit: "Edit title and topic",
+			knowledgeEditTitle: "Knowledge title",
+			knowledgeEditTopic: "Knowledge topic",
 			experienceHistorySection: "Historical experience",
 			experienceHistoryEmpty: "No historical experience yet (archived entries move here)",
 			experienceEmptyHint: "No experience yet (a subject creates one via wf_experience_learn when it judges the run worth learning from)",
@@ -19154,6 +19343,7 @@ window.__ModuleLoader__.load({
 				parent: "Parent",
 				agent: "Agent",
 				task: "Upfront prompt",
+				resource: "Reference",
 				step: "Task",
 				database: "Database",
 				start: "Start",
@@ -19165,6 +19355,13 @@ window.__ModuleLoader__.load({
 				subgraph: "Subgraph",
 				proxy: "Proxy"
 			},
+			flowPort: "Flow port",
+			dataPort: "Reference port",
+			resourceContent: "Reference content, paths or names",
+			resourceInjectionMode: "Injection mode",
+			resourceInjectionFull: "Inject full content",
+			resourceInjectionReference: "Read selectively (paths or names only)",
+			resourceFileUnavailable: "The selected file path is unavailable. Enter a path accessible from the workspace.",
 			subgraphOpen: "Expand subgraph",
 			subgraphBack: "← Back to parent graph",
 			subgraphCopySuffix: "copy",
@@ -19276,12 +19473,12 @@ window.__ModuleLoader__.load({
 			groupMembers: "Team members",
 			groupMemberHint: "Drag agents into the Team (or remove members to exit)",
 			dynamicTeam: "Dynamic Team",
-			dynamicTeamHint: "Let the parent create members at runtime with spawn_teammate based on the module count, instead of preset canvas members",
+			dynamicTeamHint: "Let the parent add missing member nodes from the task breakdown and dispatch them through the workflow; retain and reuse existing members",
 			dynamicTeamLimit: "Member cap",
 			dynamicTeamLimitHint: "1..64; also bounded by the deployment agent-team.maxMembers quota",
 			dynamicTeamLimitExceeds: "Dynamic team limit {max} exceeds the subagent parallelism limit {limit}; not all members may start together. Lower the team limit or raise the subagent limit in Settings.",
 			memberRoleTemplate: "Dynamic member role template",
-			memberRoleTemplateHint: "The parent includes this responsibility in the spawn_teammate prompt; tasks are assigned separately",
+			memberRoleTemplateHint: "Dynamic members receive this shared role and group instructions; the parent assigns specific tasks and acceptance criteria",
 			groupDefaultName: "Team",
 			swapPorts: "Prefer horizontal / vertical ports",
 			proxyMainLabel: "Main node",
@@ -19294,8 +19491,8 @@ window.__ModuleLoader__.load({
 			lineUnconditional: "Unconditional",
 			lineType: "Routing condition",
 			lineTypeFlow: "Flow",
-			lineTypeContext: "Task / context",
-			lineTypeDatabase: "Data",
+			lineTypeContext: "Reference",
+			lineTypeDatabase: "Reference",
 			addCardsHint: "Click to add, or drag onto the canvas",
 			nodeQuickActions: "Node quick actions",
 			nodeDuplicate: "Duplicate",
@@ -19421,6 +19618,21 @@ window.__ModuleLoader__.load({
 			workspacePlaceholder: "e.g. D:\\work\\project (new-session workspace; must exist; blank inherits the current session workspace)",
 			workspaceHint: "New-session workspace path (absolute directory); it becomes the new-session cwd and the sandbox workspace-write root; unset inherits the current session workspace",
 			sessionWorkingDirectory: "Working directory",
+			instanceWorkspaceTitle: "Workspace settings",
+			instanceWorkspaceName: "Workspace",
+			instanceWorkspaceRoot: "Workspace directory",
+			instanceWorkspaceLoading: "Loading instance workspace…",
+			instanceWorkspaceUnknown: "Working directory is unavailable",
+			instanceWorkspaceUnregistered: "No registered workspace attached",
+			instanceWorkspaceEdit: "Switch working directory",
+			instanceWorkspaceRefresh: "Refresh",
+			instanceWorkspaceInvalid: "Invalid instance workspace information; refresh and retry",
+			instanceWorkspaceChoose: "Choose workspace directory",
+			instanceWorkspaceCustom: "Custom directory",
+			instanceWorkspaceCancel: "Cancel",
+			instanceWorkspaceSave: "Save change",
+			instanceWorkspaceSaving: "Switching…",
+			instanceWorkspaceHint: "Changes the directory of this instance and its child sessions. Stop running tasks first. History and workflow progress are preserved. Workspace grouping and sandbox grants stay unchanged.",
 			workspacePickerUnavailable: "The official directory picker is unavailable in this environment (the current session workspace is inherited when unset)",
 			workspaceSelectTitle: "Choose a workspace for the new session",
 			workspaceSelectMessage: "Select a workspace to create the new session in that directory.",
@@ -19911,12 +20123,26 @@ window.__ModuleLoader__.load({
 				workspacePicker,
 				filePathResolver,
 				onEditSessionDirectory: typeof directoryEditor?.edit === "function" ? (id) => {
-					(ctx.get?.("sessionDirectoryEditor"))?.edit?.(id);
+					return (ctx.get?.("sessionDirectoryEditor"))?.edit?.(id);
 				} : void 0
 			});
 		}
 		/** 工作台全部样式（片段各自的拼接顺序即覆盖顺序）。 */
 		const styles = [
+			`
+.wf-instance-workspace { margin: 16px 0; padding: 12px; border: 1px solid var(--wf-border); border-radius: 8px; min-width: 0; }
+.wf-instance-workspace h4 { margin: 0 0 12px; font-size: 13px; font-weight: 600; }
+.wf-instance-workspace dl { margin: 0; display: grid; gap: 4px; }
+.wf-instance-workspace dt { margin-top: 6px; color: var(--wf-ink-2); font-size: 12px; }
+.wf-instance-workspace dd { margin: 0; min-width: 0; line-height: 1.5; }
+.wf-instance-workspace__path { overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; font-family: monospace; font-size: 12px; }
+.wf-instance-workspace__actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.wf-instance-workspace__editor { border: 0; padding: 0; margin: 12px 0 0; min-width: 0; }
+.wf-instance-workspace__editor legend { padding: 0; font-size: 12px; font-weight: 600; }
+.wf-instance-workspace__editor label { display: grid; gap: 6px; margin: 10px 0; font-size: 12px; }
+.wf-instance-workspace__editor input, .wf-instance-workspace__editor select { box-sizing: border-box; width: 100%; min-width: 0; padding: 7px 8px; color: var(--wf-ink); background: var(--wf-bg); border: 1px solid var(--wf-border); border-radius: 6px; font: inherit; }
+.wf-instance-workspace .wf-hint { margin: 10px 0 0; }
+`,
 			`
 :root,
 .wf-root {
@@ -19934,9 +20160,9 @@ window.__ModuleLoader__.load({
   --wf-ok: var(--dsw-alias-state-success-primary);
   --wf-warn: var(--dsw-alias-state-warn-primary);
   --wf-err: var(--dsw-alias-state-error-primary);
-  --wf-flow: var(--wf-brand);
-  --wf-context: #b7791f;
-  --wf-database: #3b82f6;
+  --wf-flow: #2563eb;
+  --wf-context: #0d9488;
+  --wf-database: #0d9488;
   --wf-pass: #3fbf7f;
   --wf-fail: #e05c5c;
   --wf-content: #9a7fd0;
@@ -20470,6 +20696,9 @@ g.is-locked .wf-graph__edge-hit {
 .wf-graph__handle.is-out {
   background: var(--wf-port-out);
 }
+
+.wf-graph__handle.is-port-flow { background: var(--wf-flow); box-shadow: 0 0 0 1px var(--wf-flow); }
+.wf-graph__handle.is-port-data { background: var(--wf-context); box-shadow: 0 0 0 1px var(--wf-context); }
 
 .wf-graph__handle.is-side-top, .wf-graph__handle.is-side-bottom { transform: translateX(-50%); }
 .wf-graph__handle.is-side-top { bottom: auto; }
@@ -21328,6 +21557,7 @@ g.is-locked .wf-graph__edge-hit {
   height: 14px;
 }
 
+.wf-knowledge-edit{margin-left:auto;order:3;padding:2px 5px;cursor:pointer;color:var(--dsw-alias-label-secondary);border-radius:4px}.wf-knowledge-edit:hover{background:var(--dsw-alias-interactive-bg-hover)}
 /* 可折叠分栏的标题按钮（历史资产 / 历史经验分栏）：与普通标题同排版，只是整体可点。
    撑满整行 + 箭头 margin-left:auto：标题贴左、箭头贴右，标题左边缘与不可折叠分栏对齐。 */
 .wf-docgroup__toggle {

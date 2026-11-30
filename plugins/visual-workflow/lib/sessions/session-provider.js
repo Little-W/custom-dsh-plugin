@@ -21,6 +21,26 @@ export class CordisSessionProvider {
         this.ctx = ctx;
     }
     async createSession(options) {
+        // A cwd selects the filesystem/sandbox root, not sidebar membership.
+        // Use the native workspace identity so creation also durably attaches
+        // the session. Keep path-only scheduler/service callers compatible.
+        const registry = this.ctx.get('workspaceRegistry');
+        const workspace = options.workspaceId
+            ? registry?.get?.(options.workspaceId)
+            : (options.cwd ? registry?.list?.().find(item => item.path === options.cwd) : undefined);
+        if (options.workspaceId && !workspace) {
+            throw new Error(`工作区不存在：${options.workspaceId}（请重新选择工作区）`);
+        }
+        const cwd = workspace?.path ?? options.cwd;
+        const attach = async (sessionId) => {
+            if (workspace) {
+                if (typeof workspace.attachSession !== 'function') {
+                    throw new Error('工作区服务不支持登记会话归属');
+                }
+                await workspace.attachSession(sessionId);
+            }
+            return sessionId;
+        };
         // Let the native controller compose the root Agent, including its model selection
         // and prompt variables. Mounting a preset alone leaves {{model}} undefined on
         // current DSH hosts. Keep the factory adapter for older/headless hosts only.
@@ -28,7 +48,7 @@ export class CordisSessionProvider {
         if (typeof controller?.create === 'function') {
             const created = await controller.create({
                 agentPreset: options.agentPreset ?? 'standard',
-                ...(options.cwd ? { cwd: options.cwd } : {}),
+                ...(workspace ? { workspaceId: workspace.id } : cwd ? { cwd } : {}),
             });
             if (typeof created?.sessionId !== 'string' || !created.sessionId) {
                 throw new Error('sessionController 未返回有效的会话 id');
@@ -63,21 +83,21 @@ export class CordisSessionProvider {
             await agents.create({
                 sessionId,
                 meta: {
-                    ...(options.cwd ? { cwd: options.cwd } : {}),
+                    ...(cwd ? { cwd } : {}),
                     agentPreset: resolvedPresetId,
                 },
                 setup: mountPreset,
             });
-            return sessionId;
+            return attach(sessionId);
         }
         const sessionId = `sched-${randomUUID().replace(/-/g, '').slice(0, 16)}`;
         await agents.create({
             sessionId,
             meta: {
-                ...(options.cwd ? { cwd: options.cwd } : {}),
+                ...(cwd ? { cwd } : {}),
             },
         });
-        return sessionId;
+        return attach(sessionId);
     }
 }
 /** 0.1.5-rc.1 读法：SessionStore.get(id)?.header?.cwd（Session.header 为 SessionHeader）。 */

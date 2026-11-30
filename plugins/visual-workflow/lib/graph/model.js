@@ -31,20 +31,20 @@ import { isFlowLine } from './dag.js';
  * 模式差异（mode1/mode2）不在此矩阵体现，由 validate.ts 按 flow.mode 做额外约束
  * （如 mode1 的 start 禁用 ctx-out、mode2 的 end 启用 ctx-in）。
  *
- * 角色 ctx 出线仅传递已有产出，不建立调度依赖；流程前驱产出仍自动注入。
+ * 资料出线传递内容，不建立调度依赖；流程出线只控制执行顺序。
  */
 export const NODE_HANDLES = {
     parent: { inputs: ['flow-in', 'ctx-in', 'db-in'], outputs: ['flow-out', 'ctx-out'] },
     agent: { inputs: ['flow-in', 'ctx-in', 'db-in'], outputs: ['flow-out', 'ctx-out'] },
-    task: { inputs: [], outputs: ['ctx-out'] },
-    step: { inputs: ['flow-in'], outputs: ['flow-out'] },
+    task: { inputs: ['ctx-in'], outputs: ['ctx-out'] },
+    resource: { inputs: ['ctx-in'], outputs: ['ctx-out'] },
+    step: { inputs: ['flow-in', 'ctx-in'], outputs: ['flow-out', 'ctx-out'] },
     database: { inputs: [], outputs: ['db-out'] },
     start: { inputs: [], outputs: ['flow-out', 'ctx-out'] },
     end: { inputs: ['flow-in', 'ctx-in'], outputs: [] },
     pause: { inputs: ['flow-in'], outputs: ['flow-out'] },
     group: { inputs: ['flow-in', 'ctx-in'], outputs: ['flow-out'] },
-    // 子图是流程上的一个可执行黑盒：主图只连 flow；内部上下文由子图内部的
-    // 流程前驱自动注入，不把主图的 ctx/db 直接漏进子图。
+    // 子图是流程上的可执行单元，内部通过资料连线传递上下文。
     subgraph: { inputs: ['flow-in'], outputs: ['flow-out'] },
     proxy: { inputs: ['flow-in', 'ctx-in', 'db-in'], outputs: ['flow-out', 'ctx-out'] },
 };
@@ -117,6 +117,7 @@ export const NODE_KINDS = [
     'parent',
     'agent',
     'task',
+    'resource',
     'step',
     'database',
     'start',

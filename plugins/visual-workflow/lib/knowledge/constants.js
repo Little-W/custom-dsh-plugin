@@ -8,8 +8,8 @@
 // 写到别处」三类漂移同时发生。本文件是这些事实的唯一本体。
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-/** 两种知识类型：可复用的工作流技能，与被修复过的错误教训。 */
-export const KNOWLEDGE_KINDS = ['workflow_skill', 'error_lesson'];
+/** 知识类型：可复用技能、已验证教训与带来源的用户纠错。 */
+export const KNOWLEDGE_KINDS = ['workflow_skill', 'error_lesson', 'user_feedback'];
 /** 技能文件目录名（DSH 用户技能根下的目录；每个技能一个子目录 + SKILL.md）。 */
 export const SKILL_FILE_NAME = 'SKILL.md';
 /** 自动生成的技能统一前缀：避免与用户手写技能/其它插件技能重名。 */
@@ -27,6 +27,8 @@ export const KNOWLEDGE_SCHEMA_VERSION = 1;
 // ── 字段预算 ────────────────────────────────────────────────────────────
 // 预算同时写进工具参数说明（生成引导）与运行期校验（护栏）：超限直接报错，
 // 不做静默截断——静默截断会让模型误以为完整内容已入库。
+export const MAX_KNOWLEDGE_TITLE = 120;
+export const MAX_KNOWLEDGE_TOPIC = 80;
 export const MAX_SKILL_NAME = 64;
 export const MAX_SKILL_DESCRIPTION = 500;
 export const MAX_SKILL_WHEN_TO_USE = 1000;
@@ -44,6 +46,12 @@ export const DEFAULT_RECALL_LIMIT = 8;
 export const MAX_READ_IDS = 10;
 /** 同一教训的合并历史最多保留条数（只留最近几次复发，避免文件无限增长）。 */
 export const MAX_LESSON_HISTORY = 5;
+export const MAX_FEEDBACK_TEXT = 4000;
+export const MAX_FEEDBACK_SUMMARY = 1000;
+export const MAX_FEEDBACK_PENDING_CONTEXT = 5;
+export const MAX_FEEDBACK_SOURCE_IDS = 10;
+export const FEEDBACK_ID_PATTERN = /^feedback-[a-f0-9]{16}$/;
+export const FEEDBACK_STATUSES = ['pending', 'accepted', 'dismissed'];
 /** 教训严重度取值域。 */
 export const LESSON_SEVERITIES = ['low', 'medium', 'high'];
 // ── 错误码 ──────────────────────────────────────────────────────────────
@@ -52,9 +60,11 @@ export const ERR_KNOWLEDGE_VALIDATION = 'WF_KNOWLEDGE_VALIDATION';
 export const ERR_KNOWLEDGE_CONFLICT = 'WF_KNOWLEDGE_CONFLICT';
 export const ERR_KNOWLEDGE_NOT_FOUND = 'WF_KNOWLEDGE_NOT_FOUND';
 export const ERR_KNOWLEDGE_IO = 'WF_KNOWLEDGE_IO';
+export const ERR_KNOWLEDGE_ACCESS = 'WF_KNOWLEDGE_ACCESS';
 // ── 工具名 ──────────────────────────────────────────────────────────────
 export const WF_KNOWLEDGE_CAPTURE = 'wf_knowledge_capture';
 export const WF_KNOWLEDGE_RECALL = 'wf_knowledge_recall';
+export const WF_KNOWLEDGE_MANAGE = 'wf_knowledge_manage';
 // ── 路径 ────────────────────────────────────────────────────────────────
 /** 知识库根目录。 */
 export function knowledgeRootOf(dataDir) {

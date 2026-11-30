@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Codex Coding Assistant",
-    "description": "Model-aware Codex-style prompts expose apply_patch as the only text mutation tool in all modes, retain bounded read/glob/grep retrieval and shell rg, support parallel inspection and SVG previews, and preserve native DSH permissions and sandboxing."
+    "title": "Codex Global Tool Enhancements",
+    "description": "Global apply_patch, directory, search and SVG capabilities with concise prompts based on available tools. Preserves existing roles, execution modes, permissions and sandboxing."
   }
 }

@@ -1,6 +1,6 @@
 /** 子代理工具白名单装配（贡献 + 创建窗口夹持 + 按 childId 留存）。 */
 export interface ChildToolFilterSetup {
-    /** 贡献（每子代理创建窗口内由宿主调用；读创建窗口内的白名单并安装 restrict）。 */
+    /** 在创建窗口安装白名单；非空名单装配失败会抛 WF_TOOL_SCOPE_FAILED，阻止权限扩大。 */
     contribution(childCtx: unknown): () => void;
     /**
      * 在创建窗口内夹住本次子代理的工具白名单。

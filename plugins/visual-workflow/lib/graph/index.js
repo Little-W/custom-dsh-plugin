@@ -24,6 +24,7 @@ export { nodeHasFlowIn, nodeParticipatesInFlow } from './model.js';
 export { flattenSubgraphs, subgraphChildIdPrefix } from './subgraph.js';
 // ── 旧图读取兼容（历史 kind='file' 节点 → 任务节点）───────────────────────
 export { normalizeLegacyNodes } from './legacy-nodes.js';
+export { migrateReferenceEdges } from './reference-migration.js';
 // ── 虚拟节点与 Team 语义 ──────────────────────────────────────────────────
 export { isGroupMember, memberGroupId, } from './model.js';
 // ── 流程子图算法（图论纯函数）─────────────────────────────────────────────

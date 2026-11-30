@@ -1,8 +1,8 @@
 {
   "name": "@agent-studio/plugin-dsh-codex",
-  "version": "0.2.8",
+  "version": "0.3.4",
   "type": "module",
-  "description": "按模型加载 Codex 风格编程提示；全模式仅向模型提供 apply_patch 文本修改，保留 read/glob/grep 检索与 shell rg、并行检查和 SVG 图片读取，遵循 DSH 权限与沙箱。",
+  "description": "全局 Codex 工具增强与统一提示词；提供 apply_patch、目录与检索增强、SVG 预览，保留专业角色、原生执行模式、权限及沙箱。",
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
@@ -11,10 +11,13 @@
     "./prompt-renderer": "./prompt-renderer.js",
     "./model-prompts": "./model-prompts.js",
     "./package.json": "./package.json",
-    "./locale/*.json": "./locale/*.json"
+    "./locale/*.json": "./locale/*.json",
+    "./client": "./client.js",
+    "./agent-instructions": "./agent-instructions.js"
   },
   "files": [
     "index.js",
+    "tool-lifecycle.js",
     "global-file-edit.js",
     "global-behavior.js",
     "prompt-renderer.js",
@@ -22,9 +25,15 @@
     "prompts/**",
     "cordis.patch.yml",
     "README.md",
+    "CHANGELOG.md",
     "UPSTREAM_PROMPT_DESIGN.md",
     "upstream-prompt-design.json",
-    "locale/*.json"
+    "locale/*.json",
+    "en.json",
+    "zh.json",
+    "VALIDATION.md",
+    "client.js",
+    "agent-instructions.js"
   ],
   "engines": {
     "dsh": ">=0.2.2-alpha.0 <0.3.0"
@@ -32,10 +41,22 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-tool"
+      ]
     }
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "3.19.0",
     "sharp": "0.35.5"
+  },
+  "scripts": {
+    "test": "node --test *.test.js",
+    "test:host": "node --test native-registry.test.js",
+    "check": "node --check index.js && node --check global-file-edit.js && node --check tool-lifecycle.js && node --check prompt-renderer.js && node --check model-prompts.js && node --check global-behavior.js && node --check client.js && node --check patch-row-model.js && node --check agent-instructions.js",
+    "build:client": "node build-client.mjs"
   }
 }

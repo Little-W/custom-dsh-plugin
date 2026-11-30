@@ -45,8 +45,8 @@ function teamVarsOf(facts, english) {
                 const max = Number(group.maxMembers ?? 4);
                 const role = String(group.memberRolePrompt ?? '').trim();
                 return english
-                    ? `- ${group.groupId} (${group.label}): DYNAMIC team, cap ${max} members; create members at runtime with spawn_teammate based on the module count; role template: ${role || '(none)'}`
-                    : `- ${group.groupId}（${group.label}）：动态团队，上限 ${max} 名；父代理按模块数量用 spawn_teammate 运行时创建成员；角色模板：${role || '（未配置）'}`;
+                    ? `- ${group.groupId} (${group.label}): DYNAMIC team, cap ${max}; existing member node ids [${group.memberIds.join(', ')}]; add missing member nodes with wf_graph_patch, then launch by node id; role template: ${role || '(none)'}; shared instructions: ${group.collabPrompt || '(none)'}`
+                    : `- ${group.groupId}（${group.label}）：动态团队，上限 ${max} 名；已有成员节点 [${group.memberIds.join(', ')}]；通过 wf_graph_patch 补齐成员节点，再按节点 id 调度；角色模板：${role || '（未配置）'}；共享说明：${group.collabPrompt || '（未配置）'}`;
             }
             return english
                 ? `- ${group.groupId} (${group.label}): member nodes [${group.memberIds.join(', ')}]`

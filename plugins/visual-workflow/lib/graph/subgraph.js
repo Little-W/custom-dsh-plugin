@@ -15,6 +15,7 @@
 // 这是纯函数：不读时钟/随机源、不改写入参。
 import { isFlowLine } from './dag.js';
 import { channelIn, channelOut } from './model.js';
+import { migrateReferenceEdges } from './reference-migration.js';
 const FLOW_OUT = channelOut('flow');
 const FLOW_IN = channelIn('flow');
 /** 子图内部节点 id 的展开前缀（稳定、可预测；客户端可用它映射运行状态）。 */
@@ -30,6 +31,8 @@ export function flattenSubgraphs(flow) {
         return flow;
     const nodes = [];
     const lines = [];
+    const bridgeOwners = new Map();
+    const bridgeSubgraphs = new Set(flow.meta?.subgraphDataBridges ?? []);
     for (const node of flow.nodes) {
         if (node.kind !== 'subgraph') {
             nodes.push(node);
@@ -50,6 +53,7 @@ export function flattenSubgraphs(flow) {
                 continue;
             const copy = structuredClone(inner);
             copy.id = idMap.get(inner.id) ?? inner.id;
+            if (bridgeSubgraphs.has(node.id)) bridgeOwners.set(copy.id, node.id);
             const data = copy.data;
             if (inner.kind === 'parent' || inner.kind === 'agent') {
                 data.groupId = typeof data.groupId === 'string' ? (idMap.get(data.groupId) ?? data.groupId) : data.groupId;
@@ -125,6 +129,13 @@ export function flattenSubgraphs(flow) {
             }
         }
     }
-    return { ...flow, nodes, lines };
+    const expanded = { ...flow, nodes, lines };
+    if (bridgeOwners.size === 0) return expanded;
+    const candidates = migrateReferenceEdges({ ...expanded, meta: { ...(expanded.meta ?? {}), dataPortsVersion: 0 } }).lines.slice(lines.length);
+    return { ...expanded, lines: [...lines, ...candidates.filter(line => {
+        const sourceOwner = bridgeOwners.get(line.source);
+        const targetOwner = bridgeOwners.get(line.target);
+        return (sourceOwner || targetOwner) && sourceOwner !== targetOwner;
+    })] };
 }
 //# sourceMappingURL=subgraph.js.map

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Codex 编程助手",
-    "description": "按模型加载 Codex 风格编程提示；全模式仅向模型提供 apply_patch 文本修改，保留 read/glob/grep 检索与 shell rg、并行检查和 SVG 图片读取，遵循 DSH 权限与沙箱。"
+    "title": "Codex 全局工具增强",
+    "description": "全局提供 apply_patch、目录与检索增强、SVG 预览和精简统一提示词；保留当前角色、执行模式、权限及沙箱。"
   }
 }

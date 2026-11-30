@@ -13,6 +13,18 @@ const [{ Context, Service }, llm, sessions, projections, prompts, tools, native,
 ]);
 export const { createUserMessage } = llm;
 
+export async function mountSubagents(ctx) {
+  const [query, subagents, spawn] = await Promise.all([load('dsh-session-query'), load('dsh-subagent'), load('dsh-subagent-spawn-in-process')]);
+  ctx.provide('workingDirectory', {
+    get(session) { return session.header.cwd ?? process.cwd(); },
+    async ensure(agent) { return agent.session.header.cwd ?? process.cwd(); },
+    async set(_agent, value) { return value; },
+  });
+  await ctx.plugin(query.default);
+  await ctx.plugin(subagents.default, {});
+  await ctx.plugin(spawn, { providerName: 'spawn' });
+}
+
 export async function mount(root, enhanced = true) {
   const ctx = new Context();
   for (const plugin of [llm.default, sessions.default, projections.default, prompts.default, tools.default, native, agents.default]) await ctx.plugin(plugin);
@@ -20,10 +32,12 @@ export async function mount(root, enhanced = true) {
   await ctx.plugin(loop.default, { agents: [] });
   const requests = [];
   let hang = true;
+  let failure;
   class Adapter extends llm.LlmAdapter {
     resolveModel(provider, model) { return Promise.resolve({ provider, id: model, name: model }); }
     async *stream(options) {
       requests.push(options);
+      if (failure) { const error = failure; failure = undefined; throw error; }
       if (hang) {
         yield { type: 'block-start', index: 0, blockType: 'text' };
         await new Promise((resolve, reject) => {
@@ -58,7 +72,7 @@ export async function mount(root, enhanced = true) {
   await ctx.plugin(QueueAdmission);
   let plugin;
   if (enhanced) plugin = await ctx.plugin(sessionFeatures);
-  return { ctx, requests, plugin, admissionContexts, complete: () => { hang = false; } };
+  return { ctx, requests, plugin, admissionContexts, complete: () => { hang = false; }, failNext: error => { failure = error; } };
 }
 
 export function message(text, extras = {}) {

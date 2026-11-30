@@ -210,7 +210,9 @@ async function buildDetailsFrom(host, ids, sessionId) {
         // 实例两态：骨架（含「无活跃实例」的禁令体）与该实例的内联角色。
         // 在资产 failure 表之前分派——实例不参与资产取数，故不查 workflow/role 缓存。
         if (ref.kind === 'instance') {
-            assets.push(buildInstanceDetail(await loadInstanceFlow()));
+            const detail = buildInstanceDetail(await loadInstanceFlow());
+            const runSnapshot = detail.available !== false ? await host.getActiveRunSnapshot?.(sessionId) : null;
+            assets.push(runSnapshot ? { ...detail, runSnapshot } : detail);
             continue;
         }
         if (ref.kind === 'instanceRole') {
@@ -333,7 +335,7 @@ export function registerWfOrgCatalog(ctx, host) {
             + 'The parent agent\'s own prompt is never recallable through this catalog, by any id shape. '
             + 'rules.patchContract carries the write-patch contract — read it before calling wf_graph_patch. '
             + 'Supported ids: flow-* (workflow skeleton), role-* (sub-agent role asset), <flow-id>#<node-id> (inline sub-agent role), '
-            + 'instance (skeleton of the instance currently running in this session — topology only, no asset content) and instance#<node-id> (that instance\'s inline sub-agent role). '
+            + 'instance (current-session topology plus runSnapshot when available: node/child identities, progress, task-board revisions and queued-message checkpoint; no role asset content) and instance#<node-id> (that instance\'s inline sub-agent role). '
             + 'A node subagent\'s tools come ONLY from its presetId; picking one here is mandatory (empty = zero tools). '
             + 'Role ids returned here are reusable by wf_graph_patch: set data.roleAssetId to the role-*, flow-*#<node id> or instance#<node id> value instead of copying the prompt and settings. '
             + 'Skeletons include role execution parameters such as retryLimit but omit role systemPrompts; recall prompts by composite id. When verifying content, inspect the returned node id and canonical field: task/step body is nodes[].content; role instructions are inlineRoles[].systemPrompt. Empty/missing means no saved body; do not infer it from labels, summaries, descriptions, patch arguments, or another node. Idempotent, side-effect free.',

@@ -1,63 +1,20 @@
 import sharp from 'sharp'
+import { randomUUID } from 'node:crypto'
 import path, { basename, win32 } from 'node:path'
-import { registerMutationTool } from './global-file-edit.js'
+import { appendGuidance, observeTools, registryIdentity, withDisposal } from './tool-lifecycle.js'
 
 export const name = '@agent-studio/plugin-dsh-codex'
-export const inject = ['tools', 'systemPrompt', 'fs', 'workingDirectory', 'attachments', 'llm']
+// Image services are optional and are checked only for an SVG invocation.
+export const inject = ['tools', 'fs', 'workingDirectory']
 
-export const CODEX_WORKING_RULES = `You are a coding agent that works directly in the user's workspace. Act on clear requests; do not stop at a plan when implementation is requested.
-
-## Shell-first execution
-- Use the native \`bash\` tool as the primary interface on Unix, or the native PowerShell tool on Windows. Run ordinary commands directly in that shell.
-- Parallelize independent discovery calls. Use \`rg --files\` or direct shell filesystem inspection to establish exact file paths; reads of different confirmed files may run concurrently. Never batch speculative file reads.
-- For ordinary workspace work, use Bash/PowerShell and native file tools directly when they are available. This keeps simple commands simple and avoids unnecessary wrapper programs.
-- Inspect the current file contents before designing a change. Codex-style edits verify current file content and sandbox rules at mutation time; they do not require a prior read-tool call. The plugin establishes the exact target's metadata/version before invoking the native mutation tool, which retains DSH's permission, sandbox, and atomic version checks.
-- PTC and \`run_code\` remain available when the selected session mode provides them. Use them when they fit the task; do not change or bypass the user's selected execution mode. When a direct shell tool is available, prefer it for ordinary shell commands.
-- Use dedicated \`read\`, \`glob\`, and \`grep\` for bounded file access and targeted retrieval. Use shell \`rg\` and \`rg --files\` for broader searches and flexible filters. Use \`apply_patch\` for all text mutations; do not use \`edit\` or \`write\`.
-- For an implementation request, inspect the relevant code, callers, and tests first, then form one complete change plan before editing. Gather every known change for each file and apply them together in one \`apply_patch\` call with multiple hunks and files as needed. Never make a series of speculative one-line edits or small edits to the same file. If a test or review reveals related corrections, combine them into one evidence-based follow-up patch.
-- Build patch hunks from exact current file text with enough unchanged context to identify one location. If the tool reports \`Patch rejected before any change\`, no operation was applied: inspect the reported file and hunk, rebuild the complete patch against current contents, and retry once; never resend the identical patch. If execution stopped after operations began, inspect all affected files and operation statuses before retrying because earlier operations may have completed.
-- Keep a patch cohesive and reviewable: include every required part of the requested behavior, but do not expand into unrelated cleanup. After the batch, inspect the diff and run the relevant checks before making evidence-driven corrections.
-- Avoid one-line-at-a-time tool calls and empty progress narration. Keep progress updates to one short note per meaningful milestone; do not emit a separate thought bubble for each inspection or command.
-- Check command exit status and inspect the relevant result before claiming success. Keep output bounded and narrow searches to the actual project.
-
-## Grounded file discovery
-- Treat a file path as unverified until it appears exactly in a user-supplied path, a current \`list_dir\`/\`glob\` result, or successful shell filesystem evidence such as \`ls\`, \`rg --files\`, \`find\`, or \`stat\`. Never derive a sibling filename from naming patterns or from another file's contents and treat it as already present; verify candidate paths before reading.
-- Resolve relative paths against the active session workspace. Verify a new candidate with the available directory, search, or shell filesystem tools, then read the exact confirmed path. Do not substitute another mount, checkout, or machine.
-- A successful read is authoritative for that exact path and line window. Reuse its visible result; do not reread the same window unless the file changed or more lines are needed. Keep a compact evidence note with exact paths and whether each is present, absent, empty, or truncated.
-- If a read reports \`not found\`, stop that candidate. Use the parent listing, targeted searches, or shell filesystem evidence to choose a confirmed path and continue the task. Never retry the same inferred path without new evidence. After context compaction, rediscover paths whose listing or read evidence is no longer visible.
-- A read reporting zero total lines means an existing empty file; do not invent contents. An absent path, permission failure, empty search, and search timeout are different outcomes. Preserve the exact outcome and scope. Do not infer project contents from an empty result. Do not repeat the same failed query.
-- Keep file listings, search scopes, and read windows narrow and bounded. If a listing is truncated, narrow it before selecting a path.
-
-## Images and other media
-- Use image content already attached to the conversation directly; do not ask the user to transcribe visible details. For PNG/JPEG/WebP/GIF/SVG files in the workspace, use the native \`read_image\` tool and let the selected model inspect the actual image. For an SVG, \`read_image\` renders a safe PNG preview and returns it as image input.
-- When the user asks to create or edit an image, use the built-in \`image_generate\` tool if it appears in the available tools. It is provided by the standalone image-generation component. If it is absent, explain that the component must be enabled and configured; do not claim an image was created unless the tool returns one.
-- Preserve image attachments as image input. Never replace an image with guessed descriptions or a text-only placeholder. If the selected model does not support image input or image loading fails, state that limitation explicitly.
-
-## Planning and communication
-- For multi-step work, keep a short task list with concrete outcomes, update it as work progresses, and retain completed items when resuming.
-- Keep internal reasoning private. Do not emit a stream of tiny thought summaries; provide concise status only when useful and finish with verified changes and checks.`
-
-const toolGuidance = {
-  run_code: 'Use this code runner when the selected session mode provides it and code execution fits the task. Prefer the direct bash/PowerShell tool for ordinary shell commands when available. Follow the runner SDK and language it exposes; do not assume a different runtime.',
-  bash: 'Use the original DSH bash tool and its original arguments and job handling. Run shell commands directly in the user\'s workspace; this is the primary tool for ordinary coding and file operations. Do not generate TypeScript or JavaScript wrappers for shell commands. Set workdir explicitly when needed, keep output bounded, and verify exit status. Only pass a job id to job_output or job_kill when that exact id was returned by bash in this session; never invent, reconstruct, or reuse an unknown id.',
-  pwsh: 'Use this native PowerShell shell as the primary execution tool on Windows. Run commands directly; do not wrap routine file operations in generated TypeScript or Python. Keep output bounded and verify exit status.',
-  read: 'Read only an exact path returned by current list_dir/glob or successful shell filesystem discovery, or supplied by the user. The result identifies the canonical path and total line count; totalLines=0 means the file exists and is empty. Reuse a visible read result instead of repeating the same window. Offsets are 1-based; if an offset falls past end-of-file, retry from the last valid line. If not found, stop that candidate and inspect the parent or verify another candidate with the available filesystem or shell tools; never invent file contents.',
-  read_image: 'Use this tool for PNG/JPEG/WebP/GIF/SVG files in the workspace. SVG is safely rendered as a PNG preview and returned as actual image input. Inspect the image pixels; do not substitute guessed text descriptions.',
-  image_generate: 'When the user requests a new or edited image, use this tool if it is listed in the available tools. It uses the separately configured image-generation component. If it is not listed, explain that the component must be enabled and configured; do not pretend it was invoked.',
-  write: 'Do not call write for file mutations. Use apply_patch for new files and complete file changes. The global file-edit enhancement preserves DSH permission and sandbox checks.',
-  edit: 'Do not call edit for file mutations. Use apply_patch as the only file-mutation tool. The global file-edit enhancement preserves DSH permission, sandbox, and atomic-write checks.',
-  apply_patch: 'Apply the complete known change in one patch call. Include multiple hunks for a file and related files in the same patch; do not split a known change into repeated small patches. Build hunks from exact current text. A prior read-tool call is not required, but metadata observation does not replace source inspection or guarantee that stale hunk text will match. If the result says "Patch rejected before any change", no operation was applied: inspect the reported file and hunk, rebuild the complete patch against current contents, and retry once; never resend the identical patch. If execution stopped after operations began, inspect all affected files and operation statuses before retrying because earlier operations may have completed. The global file-edit enhancement records exact DSH version observations and preserves permission approval, sandbox enforcement, content checks, and atomic mutation behavior.',
-  glob: 'Search a confirmed workspace root for files matching the supplied path pattern. Treat the result as scoped to that root and current ignore rules; narrow the query if too many paths match. Shell rg --files is available for broader discovery.',
-  grep: 'Search a confirmed workspace root using the declared pattern and path arguments. Use fixed-string mode for literal snippets when supported by the schema. If a regex is rejected, inspect the exact error and adjust the query; shell rg is available for PCRE2 or custom filtering when installed.',
-  list_dir: 'List the direct entries of a confirmed directory in the active session workspace. Use this to verify exact file names before reading; the listing is bounded and reports whether entries were omitted. Use glob or shell `rg --files` for recursive file discovery.',
-}
-
-const GOAL_GUIDANCE = 'Goal creation and human-directed changes belong to the top-level agent. Create, edit, pause, or resume a goal only when the current turn contains a direct user message on that top-level agent. A resumed/automatic continuation or subagent turn must not request those actions; let the goal driver continue its admitted round. During the exact active goal round, complete or blocked may be reported only when their documented completion or repeated-blockage criteria are met. Before any authorized update, call get_goal in the current turn and use its exact goal_id and revision. Do not retry an authority error by guessing or changing goal identifiers.'
-
-const PARALLEL_READ_TOOLS = new Set(['read', 'read_image', 'glob', 'grep', 'list_dir'])
-const MUTATING_TOOLS = new Set(['edit', 'write', 'apply_patch'])
 const DIRECTORY_LIST_LIMIT = 120
 const MISSING_READ_CONTEXT_LIMIT = 20
+const mounted = new WeakMap()
+const directoryTools = new WeakMap()
+const READ_GUIDANCE = 'Read exact workspace paths. UTF-8 files return line-numbered text; supported binary images return image content when image reading is admitted. An empty file, missing path, denied access, and an empty search are distinct outcomes. Reuse current evidence; an out-of-range positive line offset is retried from the last valid line.'
+const SEARCH_GUIDANCE = 'An invalid regular expression is reported unchanged. Correct the expression or explicitly choose a literal search; the plugin does not silently change its meaning.'
+const IMAGE_GUIDANCE = 'SVG files are checked for active/external content and rendered as actual PNG image input when image services and the selected model support images.'
+const DELEGATION_GUIDANCE = 'Use a new child for a substantial independent workstream or a required role. Combine related investigation, implementation and verification in one assignment. Reuse an appropriate continuable child for related follow-ups when messaging is available; avoid creating a new child for each small operation, file, retry or test. Respect explicit user and workflow requirements.'
 
 const SVG_MAX_BYTES = 8 * 1024 * 1024
 const SVG_FORBIDDEN = /<!DOCTYPE|<!ENTITY|<\s*script\b|<\s*foreignObject\b|@import|\son[a-z]+\s*=/i
@@ -110,24 +67,22 @@ async function explainMissingRead(ctx, args, exec, cause) {
   }
 }
 
-function registerSvgCapableReadImage(ctx) {
-  const original = ctx.tools.get('read_image')
-  if (!original) return
-  const replacement = {
-    ...original,
-    description: 'Read PNG/JPEG/WebP/GIF images or safely render an SVG file as a PNG preview. Returns the actual image to the model.',
-    isConcurrencySafe: () => true,
+function svgReadChanges(original, getContext) {
+  const nativeExecute = original.execute
+  return {
+    description: appendGuidance(original.description, IMAGE_GUIDANCE),
     async execute(args, exec) {
-      if (typeof args?.file_path !== 'string' || !args.file_path.toLowerCase().endsWith('.svg')) {
-        return original.execute(args, exec)
+      const ctx = getContext()
+      if (!ctx || typeof args?.file_path !== 'string' || !args.file_path.toLowerCase().endsWith('.svg')) {
+        return nativeExecute.call(this, args, exec)
       }
       if (!args.file_path.trim()) throw new Error('file_path must be a non-empty string')
-      const attachments = ctx.get('attachments')
+      const attachments = ctx.get?.('attachments') ?? ctx.attachments
       if (!attachments) throw new Error(`cannot read "${args.file_path}" as an image: no attachment service is mounted`)
-      const routed = exec.agent?.session.requestHeader()?.config
-      const provider = routed?.provider ?? exec.agent?.options.provider
-      const model = routed?.model ?? exec.agent?.options.model
-      const llm = ctx.get('llm')
+      const routed = exec.modelSelection ?? exec.agent?.model?.current?.() ?? exec.agent?.session?.requestHeader?.()?.config
+      const provider = routed?.provider ?? exec.agent?.options?.provider
+      const model = routed?.model ?? exec.agent?.options?.model
+      const llm = ctx.get?.('llm') ?? ctx.llm
       if (provider === undefined || model === undefined || !llm) throw new Error(`cannot read "${args.file_path}" as an image: the current model route could not be resolved`)
       const active = await llm.resolveModelInfo(provider, model, exec.signal)
       if (!active.inputModalities?.includes('image')) throw new Error(`cannot read "${args.file_path}" as an image: model "${model}" does not declare image input; switch to an image-capable model to read images`)
@@ -165,31 +120,24 @@ function registerSvgCapableReadImage(ctx) {
       }
     },
   }
-  ctx.tools.register(replacement)
 }
 
-const promptSections = [
-  { name: 'studio:dsh-codex:identity', order: 0, text: 'You are Codex, an AI coding agent working directly in the user\'s workspace.' },
-  { name: 'studio:dsh-codex:rules', order: 750, text: CODEX_WORKING_RULES },
-  { name: 'studio:dsh-codex:tool:pwsh', order: 1000, text: toolGuidance.pwsh },
-  { name: 'studio:dsh-codex:tool:read', order: 1100, text: toolGuidance.read },
-  { name: 'studio:dsh-codex:tool:read_image', order: 1100, text: toolGuidance.read_image },
-  { name: 'studio:dsh-codex:tool:image_generate', order: 1100, text: toolGuidance.image_generate },
-  { name: 'studio:dsh-codex:tool:write', order: 1100, text: toolGuidance.write },
-  { name: 'studio:dsh-codex:tool:edit', order: 1100, text: toolGuidance.edit },
-  { name: 'studio:dsh-codex:tool:glob', order: 1200, text: toolGuidance.glob },
-  { name: 'studio:dsh-codex:tool:grep', order: 1200, text: toolGuidance.grep },
-  { name: 'studio:dsh-codex:tool:apply_patch', order: 1300, text: toolGuidance.apply_patch },
-  { name: 'studio:dsh-codex:tool:list_dir', order: 1200, text: toolGuidance.list_dir },
-]
-
 function registerListDir(ctx) {
-  if (ctx.tools.get('list_dir')) return
-  ctx.tools.register({
+  const registry = ctx.tools
+  const identity = registryIdentity(registry)
+  let shared = directoryTools.get(identity)
+  if (shared) {
+    shared.owners.add(ctx)
+    return releaseDirectoryTool(identity, shared, ctx)
+  }
+  if (registry.get('list_dir')) return
+  shared = { owners: new Set([ctx]), registeredBy: ctx, unregister: undefined, definition: undefined }
+  shared.definition = {
     name: 'list_dir',
-    description: 'List the direct entries of a directory, like the Codex directory listing tool. Does not read file contents.',
+    description: 'List up to 120 direct directory entries in the active workspace, indicating truncation. Does not read file contents.',
     parameters: {
-      path: { type: 'string', description: 'Directory to list. Relative paths resolve against the current session workspace; defaults to the workspace root.' },
+      type: 'object', additionalProperties: false,
+      properties: { path: { type: 'string', description: 'Directory to list. Relative paths resolve against the current session workspace; defaults to the workspace root.' } },
     },
     output: {
       schema: {
@@ -218,7 +166,10 @@ function registerListDir(ctx) {
       }],
     },
     isConcurrencySafe: () => true,
-    async execute(args, exec) {
+    async execute(args = {}, exec) {
+      if (args.path !== undefined && typeof args.path !== 'string') throw new TypeError('path must be a string')
+      const ctx = [...shared.owners].at(-1)
+      if (!ctx) throw new Error('directory tool has been unloaded')
       const cwd = exec.agent === undefined ? undefined : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
       const target = await ctx.fs.resolve(args.path || '.', { ...cwd ? { cwd } : {}, signal: exec.signal })
       const listed = await ctx.fs.listDir(target, exec.signal)
@@ -228,105 +179,127 @@ function registerListDir(ctx) {
       return { path: target.displayPath, entries, truncated: listed.length > entries.length }
     },
     presentCall: args => ({ card: 'generic', title: `List directory ${args.path || '.'}`, kind: 'read', rawInput: args.path || '.' }),
-  })
+  }
+  shared.unregister = registry.register(shared.definition)
+  directoryTools.set(identity, shared)
+  return releaseDirectoryTool(identity, shared, ctx)
 }
 
-/** Replace only model-facing descriptions; retain the upstream schemas and executors. */
-export function apply(ctx) {
-  const tools = ctx.tools
-  const prompt = ctx.systemPrompt
-  registerListDir(ctx)
-  registerSvgCapableReadImage(ctx)
-
-  for (const section of promptSections) prompt.section(section)
-
-  // DSH's section registry rejects duplicate names within one scope. Replace
-  // the built-in Bash guidance at assembly time instead of registering a
-  // second `tool:bash` section beside it.
-  ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
-    const assembled = await next()
-    let replaced = false
-    const sections = assembled.sections.map(section => {
-      if (section.name === 'tool:goal') {
-        replaced = true
-        return { ...section, text: GOAL_GUIDANCE }
-      }
-      if (section.name === 'tool:bash') {
-        replaced = true
-        return { ...section, text: toolGuidance.bash }
-      }
-      if (section.name === 'tool:edit' || section.name === 'tool:write' || section.name === 'tool:apply_patch') {
-        replaced = true
-        return { ...section, text: toolGuidance[section.name.slice('tool:'.length)] }
-      }
-      return section
-    })
-    return replaced ? { ...assembled, sections } : assembled
-  })
-
-  for (const [name, guidance] of Object.entries(toolGuidance)) {
-    // Preserve DSH's original Bash registration, executor, job scope, schema,
-    // presentation and concurrency policy. Codex behavior is expressed in the
-    // assembled prompt, not by shadow-registering a copied Bash definition.
-    if (name === 'bash' || name === 'read_image' || name === 'list_dir' || name === 'image_generate') continue
-    const original = tools.get(name)
-    if (!original) continue
-    if (name === 'grep') {
-      tools.register({
-        ...original,
-        description: guidance,
-        ...(PARALLEL_READ_TOOLS.has(name) ? { isConcurrencySafe: () => true } : {}),
-        async execute(args, exec) {
-          try {
-            return await original.execute(args, exec)
-          } catch (error) {
-            const message = error instanceof Error ? `${error.message}\n${String(error.cause ?? '')}` : String(error)
-            if (/(?:look[- ]around|look[- ]ahead|look[- ]behind|backreferences?)[\s\S]*(?:not supported|unsupported)|(?:not supported|unsupported)[\s\S]*(?:look[- ]around|look[- ]ahead|look[- ]behind|backreferences?)/i.test(message)) {
-              throw new Error(
-                'DSH grep uses ripgrep default Rust regex syntax, which does not support look-around or backreferences. '
-                + 'Use the native bash tool with `rg --pcre2` if installed, or split the query into a positive candidate search and a separate exclusion/filter step. '
-                + 'Do not retry this PCRE-only expression through grep. Original error: ' + message,
-                { cause: error },
-              )
-            }
-            if (!/(?:pattern rejected by ripgrep|regex parse error|error parsing regex|unclosed group)/i.test(message)
-              || !args || typeof args !== 'object' || typeof args.pattern !== 'string') throw error
-            const literalPattern = args.pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-            return original.execute({ ...args, pattern: literalPattern }, exec)
-          }
-        },
-      })
-    } else if (name === 'read') {
-      tools.register({
-        ...original,
-        description: guidance,
-        ...(PARALLEL_READ_TOOLS.has(name) ? { isConcurrencySafe: () => true } : {}),
-        async execute(args, exec) {
-          try {
-            return await original.execute(args, exec)
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error)
-            const groundedError = await explainMissingRead(ctx, args, exec, error)
-            if (groundedError !== error) throw groundedError
-            const match = message.match(/offset (\d+) is out of range for .+ \((\d+) lines?\)/i)
-            if (!match || !args || typeof args !== 'object') throw error
-            const requestedOffset = Number(match[1])
-            const totalLines = Number(match[2])
-            if (!Number.isSafeInteger(requestedOffset) || !Number.isSafeInteger(totalLines) || totalLines < 1) throw error
-            return original.execute({ ...args, offset: Math.min(requestedOffset, totalLines) }, exec)
-          }
-        },
-      })
-    } else if (MUTATING_TOOLS.has(name)) {
-      registerMutationTool(ctx, name, guidance)
-    } else {
-      tools.register({
-        ...original,
-        description: guidance,
-        ...(PARALLEL_READ_TOOLS.has(name) ? { isConcurrencySafe: () => true } : {}),
-      })
-    }
+function releaseDirectoryTool(registry, shared, ctx) {
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    shared.owners.delete(ctx)
+    if (shared.registeredBy !== ctx) return
+    if (typeof shared.unregister === 'function') shared.unregister()
+    const nextOwner = [...shared.owners].at(-1)
+    if (nextOwner) {
+      // A native registration belongs to the fiber that created it. Transfer
+      // that effect before the first owner's fiber finishes unloading.
+      shared.registeredBy = nextOwner
+      shared.unregister = nextOwner.tools.register(shared.definition)
+    } else directoryTools.delete(registry)
   }
+}
+
+function readChanges(original, getContext) {
+  const nativeExecute = original.execute
+  const nativeOutput = original.output
+  const imageResultSchema = {
+    type: 'object', additionalProperties: false,
+    required: ['__dshImageRead', 'path', 'content'],
+    properties: {
+      __dshImageRead: { type: 'boolean', const: true },
+      path: { type: 'string' },
+      content: { type: 'array', items: {} },
+    },
+  }
+  return {
+    description: appendGuidance(original.description.replace('Read a UTF-8 text file and return line-numbered content.', 'Read a UTF-8 text file or supported image.'), READ_GUIDANCE),
+    output: {
+      ...nativeOutput,
+      schema: { oneOf: [nativeOutput.schema, imageResultSchema] },
+      render: (args, value) => value.__dshImageRead === true ? value.content : nativeOutput.render(args, value),
+      ...(nativeOutput.presentationMeta ? { presentationMeta: (args, value) => value.__dshImageRead === true ? { path: value.path } : nativeOutput.presentationMeta(args, value) } : {}),
+    },
+    async execute(args, exec) {
+      try {
+        return await nativeExecute.call(this, args, exec)
+      } catch (error) {
+        const ctx = getContext()
+        if (!ctx || exec.signal?.aborted) throw error
+        if (/\bbinary file\b/i.test(String(error?.message ?? error)) && typeof args?.file_path === 'string') {
+          const imageTool = ctx.tools.executable?.('read_image', exec.agent, exec.toolSet)
+          if (!imageTool || typeof ctx.tools.execute !== 'function') {
+            throw new Error(`${error.message ?? error}. Image reading is unavailable in the current tool scope.`, { cause: error })
+          }
+          const batch = await ctx.tools.execute({
+            calls: [{ type: 'tool-call', id: `read-image-${randomUUID()}`, name: 'read_image', arguments: JSON.stringify({ file_path: args.file_path }) }],
+            signal: exec.signal,
+            ...(exec.agent === undefined ? {} : { agent: exec.agent }),
+            ...(exec.toolSet === undefined ? {} : { toolSet: exec.toolSet }),
+          })
+          const result = batch.results?.[0]?.result
+          if (!result || result.isError) {
+            const detail = result?.error?.message ?? result?.content?.find(item => item.type === 'text')?.text ?? 'image reader returned no result'
+            throw new Error(String(detail), { cause: error })
+          }
+          return { __dshImageRead: true, path: result.value?.path ?? args.file_path, content: result.content }
+        }
+        const grounded = await explainMissingRead(ctx, args, exec, error)
+        if (grounded !== error) throw grounded
+        const match = String(error?.message ?? error).match(/offset (\d+) is out of range for .+ \((\d+) lines?\)/i)
+        if (!match || !args || typeof args !== 'object') throw error
+        const requested = Number(match[1])
+        const total = Number(match[2])
+        if (!Number.isSafeInteger(requested) || !Number.isSafeInteger(total) || total < 1) throw error
+        return nativeExecute.call(this, { ...args, offset: Math.min(requested, total) }, exec)
+      }
+    },
+  }
+}
+
+function searchChanges(original) {
+  const nativeExecute = original.execute
+  return {
+    description: appendGuidance(original.description, SEARCH_GUIDANCE),
+    async execute(args, exec) {
+      try {
+        return await nativeExecute.call(this, args, exec)
+      } catch (error) {
+        if (exec.signal?.aborted) throw error
+        const message = `${error?.message ?? error}\n${String(error?.cause ?? '')}`
+        if (/(?:look[- ]around|look[- ]ahead|look[- ]behind|backreferences?)[\s\S]*(?:not supported|unsupported)|(?:not supported|unsupported)[\s\S]*(?:look[- ]around|look[- ]ahead|look[- ]behind|backreferences?)/i.test(message)) {
+          throw new Error('DSH grep does not support look-around or backreferences in its default regex engine. Use an admitted shell with rg --pcre2 if installed, or split the query into supported searches. The original query was not retried or changed. Original error: ' + message, { cause: error })
+        }
+        if (/(?:pattern rejected by ripgrep|regex parse error|error parsing regex|unclosed group)/i.test(message)) {
+          throw new Error('Invalid grep regular expression. Correct the pattern or explicitly request a literal search using the declared schema or an admitted shell. The original query was not retried or changed. Original error: ' + message, { cause: error })
+        }
+        throw error
+      }
+    },
+  }
+}
+
+/** Global capability enhancements. Personas and executor policy stay with DSH. */
+export function apply(ctx) {
+  if (mounted.has(ctx)) return mounted.get(ctx)
+  const stopObserving = observeTools(ctx, name, ['read', 'grep', 'read_image', 'subagent', 'subagent_fork', 'spawn_teammate'], (tool, getContext) => {
+    if (typeof tool.execute !== 'function') return undefined
+    if (tool.name === 'read') return readChanges(tool, getContext)
+    if (tool.name === 'grep') return searchChanges(tool)
+    if (tool.name === 'read_image') return svgReadChanges(tool, getContext)
+    return { description: appendGuidance(tool.description, DELEGATION_GUIDANCE) }
+  })
+  const removeListDir = registerListDir(ctx)
+  const dispose = withDisposal(ctx, () => {
+    if (typeof removeListDir === 'function') removeListDir()
+    stopObserving()
+    mounted.delete(ctx)
+  })
+  mounted.set(ctx, dispose)
+  return dispose
 }
 
 export default { name, inject, apply }

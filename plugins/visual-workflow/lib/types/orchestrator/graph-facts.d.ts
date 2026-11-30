@@ -37,6 +37,7 @@ export declare function collabGroupList(flow: WorkflowDocument): Array<{
     groupId: string;
     label: string;
     memberIds: string[];
+    collabPrompt: string;
     dynamic?: boolean;
     maxMembers?: number;
     memberRolePrompt?: string;

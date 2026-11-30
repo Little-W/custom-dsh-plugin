@@ -23,7 +23,7 @@ import { DIRS as DATA_DIRS, builtinSeedsPath, combosPath, flowTemplatePath, runs
 import { isDatabaseTemplate } from './template-model.js';
 import { FlowNotFoundError, publishDocument, publishVersionedDocument, } from './document-policy.js';
 import { serviceToWorkflowView } from './service-view.js';
-import { normalizeLegacyNodes } from '../graph/index.js';
+import { migrateReferenceEdges, normalizeLegacyNodes } from '../graph/index.js';
 export { FlowNotFoundError, FlowRevisionConflictError } from './document-policy.js';
 // ---------------------------------------------------------------------------
 // 按形状读取（持久化层策略）
@@ -106,8 +106,8 @@ function byUpdatedAtDesc(a, b) {
  * 旧图读取/写入兼容：kind='file' 节点归一化为任务节点。
  * 读取时保证调用方看到新契约；写入时保证旧快照不会把退役形态重新落盘。
  */
-function withTaskNodes(doc) {
-    return { ...doc, nodes: normalizeLegacyNodes(doc.nodes) };
+function withTaskNodes(doc, mode = doc.mode ?? 'mode1') {
+    return migrateReferenceEdges({ ...doc, nodes: normalizeLegacyNodes(doc.nodes) }, mode);
 }
 /** 已退役的任务模板字段（旧文件模板形状）：读取兼容，保存时剥除。 */
 const RETIRED_TASK_TEMPLATE_FIELDS = ['fileKind', 'managedPath', 'fileName', 'files'];
@@ -212,7 +212,7 @@ export class FlowStore {
                 continue;
             const doc = await readListEntry(dir, name, isServiceState);
             if (doc && (sessionId === undefined || doc.sessionId === sessionId))
-                items.push(withTaskNodes(doc));
+                items.push(withTaskNodes(doc, 'mode2'));
         }
         return items.sort(byUpdatedAtDesc);
     }
@@ -221,12 +221,12 @@ export class FlowStore {
         const doc = await readDocument(servicePath(this.root, serviceId), isServiceState);
         if (!doc || doc.sessionId !== sessionId)
             return null;
-        return withTaskNodes(doc);
+        return withTaskNodes(doc, 'mode2');
     }
     /** 按 id 读取服务（不校验归属会话；服务管理器/服务进程用）。 */
     async getServiceById(serviceId) {
         const doc = await readDocument(servicePath(this.root, serviceId), isServiceState);
-        return doc ? withTaskNodes(doc) : null;
+        return doc ? withTaskNodes(doc, 'mode2') : null;
     }
     /** 列出全部服务（不按会话过滤；自动恢复扫描用）。 */
     async listServicesAll() {
@@ -238,7 +238,7 @@ export class FlowStore {
                 continue;
             const doc = await readListEntry(dir, name, isServiceState);
             if (doc)
-                items.push(withTaskNodes(doc));
+                items.push(withTaskNodes(doc, 'mode2'));
         }
         return items.sort(byUpdatedAtDesc);
     }
@@ -298,7 +298,7 @@ export class FlowStore {
      */
     async writeServiceDoc(path, incoming, current, sessionId, options) {
         const saved = {
-            ...publishVersionedDocument(withTaskNodes(incoming), current, options, new Date().toISOString()),
+            ...publishVersionedDocument(withTaskNodes(incoming, 'mode2'), current, options, new Date().toISOString()),
             sessionId,
         };
         await atomicWriteJson(path, saved);

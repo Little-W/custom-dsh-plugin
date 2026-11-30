@@ -47,6 +47,9 @@ export type GraphPatchOp = {
     };
 } | {
     op: 'create_group';
+    dynamic?: boolean;
+    maxMembers?: number;
+    memberRolePrompt?: string;
     groupId: string;
     label: string;
     collabPrompt?: string;

@@ -8,7 +8,7 @@
 // 全部为纯函数（不读时钟/随机源），不依赖全局状态。
 import { isEnglishSystemLanguage } from '../system-language.js';
 import { renderTemplate, RULE_DB_TOOL, RULE_DB_TOOL_EN } from '../prompts/index.js';
-import { autoContextSourceIds, ctxInEdges, dbInEdges, nodeById, nodeParticipatesInFlow, proceduralStepPromptsOf, validateFlow } from '../graph/index.js';
+import { ctxInEdges, dbInEdges, nodeById, nodeParticipatesInFlow, validateFlow } from '../graph/index.js';
 import { PARENT_TARGET } from './send-message-protocol.js';
 import { hasProducedOutput, truncateText } from './snapshot.js';
 import { WfError } from './errors.js';
@@ -39,7 +39,7 @@ export function labelOf(node) {
         return node.data.label || node.id;
     if (node.kind === 'subgraph')
         return node.data.label || node.id;
-    if (node.kind === 'task' || node.kind === 'step' || node.kind === 'database')
+    if (node.kind === 'task' || node.kind === 'resource' || node.kind === 'step' || node.kind === 'database')
         return node.data.label || node.id;
     return node.data.label;
 }
@@ -73,6 +73,7 @@ export function collabGroupList(flow) {
         groupId: n.id,
         label: n.data.label || n.id,
         memberIds: n.data.memberIds ?? [],
+        collabPrompt: collabPromptOf(flow, n.id),
         ...(n.data.dynamic === true
             ? { dynamic: true, maxMembers: Number(n.data.maxMembers ?? 4), memberRolePrompt: String(n.data.memberRolePrompt ?? '') }
             : {}),
@@ -85,15 +86,14 @@ export function collabGroupList(flow) {
  * 而是由本函数并入成员的组内说明，从而真正做到一份共享、全组可见。
  */
 export function collabPromptOf(flow, nodeId) {
-    const group = flow.nodes.find((n) => n.kind === 'group' && (n.data.memberIds ?? []).includes(nodeId));
+    const group = flow.nodes.find((n) => n.kind === 'group' && (n.id === nodeId || (n.data.memberIds ?? []).includes(nodeId)));
     if (!group)
         return '';
-    const parts = [String(group.data.collabPrompt ?? '').trim()];
-    for (const edge of ctxInEdges(flow, group.id)) {
-        const source = nodeById(flow, edge.source);
-        if (source?.kind !== 'task')
-            continue;
-        const content = String(source.data.content ?? '').trim();
+    const parts = [group.data.dynamic === true ? String(group.data.memberRolePrompt ?? '').trim() : '',
+        String(group.data.collabPrompt ?? '').trim()];
+    for (const source of contextSourcesOf(flow, group.id)) {
+        if (source.kind !== 'task' && source.kind !== 'step' && source.kind !== 'resource') continue;
+        const content = referenceContentOf(source);
         if (content)
             parts.push(`## ${labelOf(source)}\n${content}`);
     }
@@ -136,64 +136,51 @@ export function validateFlowForRun(flow) {
     }
     return null;
 }
+/** Resolve connected reference nodes once, preserving their directory-independent graph order. */
+export function contextSourcesOf(flow, nodeId) {
+    const result = [], seen = new Set([nodeId]);
+    const visit = id => {
+        for (const edge of ctxInEdges(flow, id)) {
+            const endpoint = nodeById(flow, edge.source);
+            const source = endpoint?.kind === 'proxy' ? nodeById(flow, endpoint.proxySourceId) : endpoint;
+            if (!source || seen.has(source.id)) continue;
+            seen.add(source.id);
+            if (source.kind === 'task' || source.kind === 'step' || source.kind === 'resource') visit(source.id);
+            result.push(source);
+        }
+    };
+    visit(nodeId);
+    return result;
+}
 /**
- * 节点执行上下文组装（纯函数）：上游产出 / 任务节点描述 / 数据库工具说明。
- * buildNodeBlocks（子代理任务块）与 prepareParentExecutor（父代理执行单元）共用，
- * 保证同一节点的上下文注入完全一致。
- *
- * 上游来源有两条（用户裁决 2026-10）：
- *   - 数据源：task 节点经 ctx 出线注入的任务描述（截断直通）——
- *     task 无流程线，只能靠手动连线，故该通道保留；
- *   - 流程前驱产出：全链路自动注入（autoContextSourceIds），无需手动连线。
- * 显式角色 ctx 连线补充已产出的上下文，不建立流程依赖；与流程前驱按主节点 id 去重。
- * Team 与上下游解耦，不参与注入。
+ * 节点执行上下文由资料连线指定，流程连线负责调度和条件分支。
  */
+export function referenceContentOf(source) {
+    const data = source.data ?? {};
+    const content = String(data.content ?? '').trim();
+    if (source.kind !== 'resource' || data.injectionMode !== 'reference') return content;
+    const id = String(data.knowledgeId ?? '').trim();
+    if (id && data.knowledgeKind) return `Reference: ${labelOf(source)}\nUse wf_knowledge_recall({action:"read",ids:[${JSON.stringify(id)}]}) to read the full entry when relevant.`;
+    if (id) {
+        const type = data.experienceType === 'agent' ? 'agent' : 'orchestrator';
+        return `Reference: ${labelOf(source)}\nUse wf_experience_recall({type:${JSON.stringify(type)},ids:[${JSON.stringify(id)}]}) to read the full entry when relevant.`;
+    }
+    return content ? `Reference paths or names (read selectively using the available tools):\n${content}` : '';
+}
 export function buildNodeContextFacts(input) {
     const { flow, node } = input;
     const upstreamContext = [];
     // Explicit context carries task text or an already-produced role output; it never schedules work.
-    for (const edge of ctxInEdges(flow, node.id)) {
-        const endpoint = nodeById(flow, edge.source);
-        const src = endpoint?.kind === 'proxy' ? nodeById(flow, endpoint.proxySourceId) : endpoint;
+    const addSource = src => {
         if (!src || src.id === node.id || upstreamContext.some(item => item.nodeId === src.id))
-            continue;
+            return;
         const entry = input.snapshot.nodes.find(item => item.nodeId === src.id);
-        const content = src.kind === 'task' ? String(src.data.content ?? '').trim()
-            : (src.kind === 'parent' || src.kind === 'agent') && entry && hasProducedOutput(entry.status) ? String(entry.output ?? '').trim() : '';
+        const content = src.kind === 'task' || src.kind === 'step' || src.kind === 'resource' ? referenceContentOf(src)
+            : (src.kind === 'parent' || src.kind === 'agent' || (src.kind === 'start' && flow.mode === 'mode2')) && entry && hasProducedOutput(entry.status) ? String(entry.output ?? '').trim() : '';
         if (content)
-            upstreamContext.push({ nodeId: src.id, source: labelOf(src), content: truncateText(content, input.documentTextLimit) });
-    }
-    // ② 流程前驱产出（自动注入）：直接前驱按流程线声明顺序；无产出的阶段节点已在来源枚举里跳过。
-    //    armed 必须算数：Team 成员回合结束即落 armed，排除它会使其产出永远传不到下游
-    //    （组内信息静默断链）。判定与产出回写共用 snapshot.hasProducedOutput。
-    for (const sourceId of autoContextSourceIds(flow, node.id)) {
-        if (upstreamContext.some(item => item.nodeId === sourceId))
-            continue;
-        const src = nodeById(flow, sourceId);
-        if (!src)
-            continue;
-        // 模式一的启动节点没有产出语义（模式二输入节点的产出即本次用户问题）
-        if (src.kind === 'start' && flow.mode !== 'mode2')
-            continue;
-        const entry = input.snapshot.nodes.find((n) => n.nodeId === sourceId);
-        if (!entry || !hasProducedOutput(entry.status))
-            continue;
-        const output = String(entry.output ?? '').trim();
-        if (!output)
-            continue;
-        upstreamContext.push({
-            nodeId: sourceId,
-            source: labelOf(src),
-            content: truncateText(output, input.documentTextLimit),
-        });
-    }
-    // ③ 流程性任务：直接位于本节点之前的 step 提示词，按流程顺序追加。
-    // 这是「agent 完成后再注入校验任务」的运行时通道，不是前置 ctx 注入。
-    for (const step of proceduralStepPromptsOf(flow, node.id)) {
-        if (upstreamContext.some((item) => item.nodeId === step.nodeId))
-            continue;
-        upstreamContext.push({ nodeId: step.nodeId, source: step.label, content: truncateText(step.content, input.documentTextLimit) });
-    }
+            upstreamContext.push({ nodeId: src.id, source: labelOf(src), content: src.kind === 'resource' && src.data.injectionMode !== 'reference' ? content : truncateText(content, input.documentTextLimit) });
+    };
+    for (const src of contextSourcesOf(flow, node.id)) addSource(src);
     return { upstreamContext, dbToolHint: dbToolHintOf(flow, node.id, input.systemLanguage ?? input.snapshot.systemLanguage) };
 }
 //# sourceMappingURL=graph-facts.js.map

@@ -27,6 +27,7 @@ import { parentRoleIdentityOf } from './role-identity.js';
 import { WfError, messageOf } from './errors.js';
 import { flattenSubgraphs } from '../graph/index.js';
 import { consoleLogger, } from './seams.js';
+import { captureWorkflowCheckpoint, checkpointContext, parentRoleContract } from './checkpoint.js';
 /** Prefer the native projection: it includes pending choices, headers and restored defaults. */
 function latestModelSelectionOf(root) {
     if (typeof root?.model?.current === 'function')
@@ -110,19 +111,20 @@ export class RuntimeBase {
         const ctx = root.ctx;
         if (!ctx || typeof ctx !== 'object')
             return;
-        if (!this.deps.promptSetup || !this.deps.modelSelection || !this.deps.resolveRolePrompt)
+        if (!this.deps.promptSetup)
             return;
         const parentNode = flow.nodes.find((n) => n.kind === 'parent');
-        if (!parentNode)
-            return;
         try {
             // 角色 Prompt 实际注入文本（.md 路径设置时读取文件当前内容，与子代理一致）
-            const rolePrompt = await this.deps.resolveRolePrompt(parentNode);
+            const rolePrompt = parentNode
+                ? await this.deps.resolveRolePrompt?.(parentNode) ?? String(parentNode.data?.systemPrompt ?? '') : '';
             this.deps.promptSetup.bindParent(ctx, {
-                systemPrompt: rolePrompt,
-                injectSystemPrompt: parentNode.data.injectSystemPrompt !== false,
-                injectToolSections: parentNode.data.injectToolSections !== false,
+                systemPrompt: [rolePrompt, parentRoleContract(flow, flow.mode ?? 'mode1')].filter(Boolean).join('\n\n'),
+                injectSystemPrompt: parentNode?.data.injectSystemPrompt !== false,
+                injectToolSections: parentNode?.data.injectToolSections !== false,
+                runtimeContext: () => checkpointContext(this.activeRunForSession(sessionId)?.snapshot),
             }, sessionId);
+            if (!parentNode || !this.deps.modelSelection) return;
             const data = parentNode.data;
             const sessionSelection = latestModelSelectionOf(root);
             const configuredSelection = {
@@ -145,7 +147,7 @@ export class RuntimeBase {
                 await syncSelection(sessionSelection);
         }
         catch (error) {
-            this.deps.logger?.warn(`[visual-workflow] 父代理配置注入失败：${error instanceof Error ? error.message : String(error)}`);
+            throw new WfError(`父代理角色恢复失败，未启动调度：${messageOf(error)}`, 'WF_PARENT_CONFIG_FAILED');
         }
     }
     /** Persist session-bar model changes into this workflow instance's parent-node settings. */
@@ -718,11 +720,37 @@ export class RuntimeBase {
         }
         entry.waiters.clear();
     }
+    /** Coalesce event bursts while keeping a final capture of changes arriving
+     * during an in-flight write. Explicit lifecycle writes remain awaited. */
+    requestCheckpoint(entry) {
+        entry.checkpointDirty = true;
+        if (entry.checkpointTask) return entry.checkpointTask;
+        const work = Promise.resolve().then(async () => {
+            while (entry.checkpointDirty && !this.disposed && this.runs.get(entry.snapshot.id) === entry) {
+                entry.checkpointDirty = false;
+                await this.persistWarn(entry);
+            }
+        }).finally(() => {
+            entry.checkpointTask = undefined;
+            if (entry.checkpointDirty && !this.disposed && this.runs.get(entry.snapshot.id) === entry)
+                return this.requestCheckpoint(entry);
+        });
+        entry.checkpointTask = work;
+        return work;
+    }
+    /** Serialize checkpoint writes so concurrent child/board events cannot
+     * publish an older capture after a newer task update. */
+    persistCheckpoint(entry) {
+        const pending = (entry.checkpointWrite ?? Promise.resolve()).catch(() => {}).then(async () => {
+            await captureWorkflowCheckpoint(this, entry);
+            await this.deps.store.saveRun(structuredClone(entry.snapshot));
+        });
+        entry.checkpointWrite = pending;
+        return pending;
+    }
     /** 持久化 run 快照（尽力而为：失败仅告警，不阻断状态机）。 */
     async persistWarn(entry) {
-        try {
-            await this.deps.store.saveRun(entry.snapshot);
-        }
+        try { await this.persistCheckpoint(entry); }
         catch (error) {
             this.log().warn(`[visual-workflow] run record save failed: ${messageOf(error)}`);
         }

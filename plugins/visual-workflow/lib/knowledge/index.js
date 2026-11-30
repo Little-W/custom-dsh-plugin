@@ -1,6 +1,6 @@
 // src/host/knowledge/index.js
 //
-// 知识积累组件的装配入口：把 KnowledgeService、两个模型侧工具与可选的
+// 知识积累组件的装配入口：把 KnowledgeService、三个模型侧工具与可选的
 // ctx.skills 运行期注册接到插件 fiber 上。
 //
 // 为什么独立成组件而不是继续塞进 VisualWorkflowHost：
@@ -10,12 +10,16 @@
 //     可单独启停；卸载时知识工具与运行期技能随本 fiber 一起撤销；
 //   - 组件可被单独阅读、测试与替换，不要求理解整个 Host。
 import { KnowledgeService } from './service.js';
-import { registerWfKnowledgeCapture, registerWfKnowledgeRecall } from './tool.js';
+import { registerWfKnowledgeCapture, registerWfKnowledgeRecall, registerWfKnowledgeManage } from './tool.js';
+import { registerFeedbackLearning } from './learning.js';
+import z from '@deepseek-ai/schemastery';
 import { systemLanguageOf } from '../system-language.js';
+import { registerSafely, resolveDataDir } from './component.js';
 /** 独立组件稳定标识名（仅用于诊断；不与 Host 插件名冲突）。 */
 export const name = 'dsh-visual-workflow-knowledge';
 /** 工具注册强依赖 tools 服务；skills 服务按可选能力注入。 */
 export const inject = ['tools'];
+export const Config = z.object({ dataDir: z.string().default(''), autoCaptureFeedback: z.boolean().default(true).description('自动收集明确的用户纠错与改进意见，先保存为待核验记忆。') });
 /** 把宿主 logger 适配成知识服务的窄接口。 */
 function loggerOf(ctx) {
     return {
@@ -30,8 +34,8 @@ function loggerOf(ctx) {
  * 这里不再制造第二个级联失败，但模型侧不会拿到两个必然失败的工具。
  */
 export function apply(ctx, config) {
-    const dataDir = String(config?.dataDir ?? '').trim();
     const logger = loggerOf(ctx);
+    const dataDir = resolveDataDir(config);
     if (!dataDir) {
         logger.error?.('[visual-workflow] knowledge component disabled: dataDir is empty');
         return;
@@ -42,15 +46,27 @@ export function apply(ctx, config) {
         systemLanguage: () => systemLanguageOf(ctx.get('settings')),
     });
     // 目录初始化在首次工具调用时 await；这里提前启动，避免第一次 capture 多等一次 IO。
-    service.start();
+    // 初始化失败由 service.start() 记录并在下次调用重试；这里吞掉拒绝，
+    // 避免未处理拒绝被宿主当成组件故障。
+    void service.start().catch(() => { });
     ctx.effect(() => () => service.dispose(), 'visualWorkflowKnowledge.dispose');
-    ctx.effect(() => registerWfKnowledgeCapture(ctx, service), 'visualWorkflowKnowledge.wfKnowledgeCapture');
-    ctx.effect(() => registerWfKnowledgeRecall(ctx, service), 'visualWorkflowKnowledge.wfKnowledgeRecall');
+    registerSafely(ctx, logger, 'wfKnowledgeCapture', () => registerWfKnowledgeCapture(ctx, service));
+    registerSafely(ctx, logger, 'wfKnowledgeRecall', () => registerWfKnowledgeRecall(ctx, service));
+    registerSafely(ctx, logger, 'wfKnowledgeManage', () => registerWfKnowledgeManage(ctx, service));
+    registerSafely(ctx, logger, 'feedbackLearning', () => registerFeedbackLearning(ctx, service, config));
     // skills 是可选服务：缺失时知识仍落盘，只是本次运行无法立即以运行期技能出现。
     ctx.inject(['skills'], (skillsCtx) => {
-        skillsCtx.effect(() => service.attachSkills(skillsCtx.skills), 'visualWorkflowKnowledge.skills');
+        skillsCtx.effect(() => {
+            try {
+                return service.attachSkills(skillsCtx.skills);
+            }
+            catch (error) {
+                logger.warn?.(`[visual-workflow] knowledge: cannot attach runtime skills: ${error?.message ?? error}`);
+                return () => { };
+            }
+        }, 'visualWorkflowKnowledge.skills');
     });
 }
 export { KnowledgeService } from './service.js';
-export { KNOWLEDGE_KINDS, WF_KNOWLEDGE_CAPTURE, WF_KNOWLEDGE_RECALL } from './constants.js';
+export { KNOWLEDGE_KINDS, WF_KNOWLEDGE_CAPTURE, WF_KNOWLEDGE_RECALL, WF_KNOWLEDGE_MANAGE } from './constants.js';
 export { knowledgeGuideOf, knowledgeRuleOf } from './prompt.js';

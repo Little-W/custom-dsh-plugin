@@ -242,4 +242,6 @@ export declare abstract class RuntimeBase {
     protected rejectWaiters(entry: RunEntry): void;
     /** 持久化 run 快照（尽力而为：失败仅告警，不阻断状态机）。 */
     protected persistWarn(entry: RunEntry): Promise<void>;
+    protected persistCheckpoint(entry: RunEntry): Promise<void>;
+    requestCheckpoint(entry: RunEntry): Promise<void>;
 }

@@ -79,7 +79,7 @@ export type EditorRef = {
 export interface ConfirmState {
     kind: 'unsaved' | 'confirmText' | 'importConflict' | 'workspacePicker';
     workspaces?: Array<{ id: string; title: string; directory: string; sessionCount: number }>;
-    onWorkspaceSelected?: (directory: string) => unknown;
+    onWorkspaceSelected?: (workspace: { id: string; title: string; directory: string; sessionCount: number }) => unknown;
     title?: string;
     message?: string;
     /** 确认后的回调（未保存守卫：保存/放弃后继续执行）。 */

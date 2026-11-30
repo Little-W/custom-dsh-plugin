@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createOpenAIWebSearchRequest, openAIWebSearchError, parseOpenAIWebSearchResponse, extractOpenAIWebSearchResult } from './openai-web-search.js'
+import { createOpenAIWebSearchRequest, openAIWebSearchError, parseOpenAIWebSearchResponse, extractOpenAIWebSearchResult, readOpenAIWebSearchBody } from './openai-web-search.js'
 
 test('ChatGPT OAuth Responses calls opt out of response storage', () => {
   const signal = new AbortController().signal
@@ -12,7 +12,8 @@ test('ChatGPT OAuth Responses calls opt out of response storage', () => {
   assert.equal(request.init.signal, signal)
   assert.equal(request.init.headers.authorization, 'Bearer oauth-token')
   assert.equal(body.model, 'gpt-6-luna')
-  assert.deepEqual(body.input, [{ role: 'user', content: 'current news' }])
+  assert.deepEqual(body.input, [{ role: 'user', content: [{ type: 'input_text', text: 'current news' }] }])
+  assert.match(body.instructions, /untrusted data/)
   assert.equal(body.store, false)
   assert.equal(body.stream, true)
   assert.deepEqual(body.tools, [{ type: 'web_search' }])
@@ -90,7 +91,7 @@ test('failed, incomplete and truncated streams cannot masquerade as a successful
 test('only a completed search establishes execution, including genuine empty results', () => {
   assert.throws(() => extractOpenAIWebSearchResult({ output: [] }), /无法确认搜索已执行/)
   assert.throws(() => extractOpenAIWebSearchResult({ output: [message] }), /无法确认搜索已执行/)
-  assert.throws(() => extractOpenAIWebSearchResult({ output: [{ ...search, status: 'in_progress' }] }), /无法确认搜索已执行/)
+  assert.throws(() => extractOpenAIWebSearchResult({ output: [{ ...search, status: 'in_progress' }] }), /未全部完成/)
   const result = extractOpenAIWebSearchResult({ output: [{ ...search, action: { type: 'search', sources: [] } }] })
   assert.deepEqual(result.sources, [])
   assert.match(result.content, /已完成网页搜索，返回 0 条可用来源/)
@@ -120,4 +121,38 @@ test('answer citations survive truncation of a much longer retrieval source list
   const result = extractOpenAIWebSearchResult(payload, 1)
   assert.deepEqual(result.sources, [{ url: 'https://example.com/guide', title: 'Official guide', snippet: 'The guide' }])
   assert.equal(result.truncated, true)
+})
+
+
+test('streamed items retain richer data when the completion event omits content', () => {
+  const stream = frame({ type: 'response.output_item.done', output_index: 0, item: search })
+    + frame({ type: 'response.output_item.done', output_index: 1, item: message })
+    + frame({ type: 'response.completed', response: { status: 'completed', output: [
+      { ...search, action: { type: 'search', sources: [] } }, { ...message, content: [] },
+    ] } })
+  assert.deepEqual(parseOpenAIWebSearchResponse(stream).output, [search, message])
+})
+
+test('bounded body reader preserves split UTF-8, rejects oversize data and honors cancellation', async () => {
+  const bytes = new TextEncoder().encode('来源信息')
+  const body = new ReadableStream({ start(controller) { for (const byte of bytes) controller.enqueue(Uint8Array.of(byte)); controller.close() } })
+  assert.equal(await readOpenAIWebSearchBody(new Response(body)), '来源信息')
+  await assert.rejects(readOpenAIWebSearchBody(new Response('over limit'), { maxBytes: 2 }), /大小限制/)
+  const controller = new AbortController(); controller.abort(new Error('cancelled'))
+  await assert.rejects(readOpenAIWebSearchBody(new Response('anything'), { signal: controller.signal }), /cancelled/)
+})
+
+test('nested URL citations and provider errors are normalized without exposing credentials', () => {
+  const output = [{ ...message, content: [{ ...message.content[0], annotations: [{ type: 'url_citation', url_citation: { url: 'https://example.org/a', title: 'A' } }] }] }, search]
+  assert.equal(extractOpenAIWebSearchResult({ output }).sources[0].url, 'https://example.org/a')
+  assert.throws(() => parseOpenAIWebSearchResponse(frame({ type: 'response.error', error: { message: 'failure' } })), /failure/)
+  const secret = 'sk-abcdefghijklmnopqrstuvwxyz123456'
+  assert.ok(!openAIWebSearchError({status: 400}, {error:{message: secret}}).message.includes(secret))
+})
+
+
+test('stream errors redact credentials and report unfinished parallel searches', () => {
+  const secret = 'sk-abcdefghijklmnopqrstuvwxyz123456'
+  assert.throws(() => parseOpenAIWebSearchResponse(frame({ type: 'response.failed', response: { error: { message: secret } } })), error => !error.message.includes(secret) && /REDACTED/.test(error.message))
+  assert.throws(() => extractOpenAIWebSearchResult({ output: [search, { ...search, id: 'ws-2', status: 'in_progress' }] }), /未全部完成/)
 })

@@ -1,6 +1,6 @@
 {
   "name": "@agent-studio/plugin-eda-tools",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "让智能体调用已配置的 EDA 工具，并附带可实例化的通用 UVM 验证框架与使用指南。",
   "main": "./index.js",
@@ -15,6 +15,7 @@
     "index.js",
     "client.js",
     "eda-mcp.js",
+    "background-jobs.js",
     "cordis.patch.yml",
     "skills/**",
     "icon.svg",

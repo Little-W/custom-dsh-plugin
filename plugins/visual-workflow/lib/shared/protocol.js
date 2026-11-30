@@ -56,6 +56,9 @@ export const EP_SERVICE_DEBUG = 'serviceDebug';
 export const EP_CREATE_SESSION = 'createSession';
 /** Registered workspace list for the new-session chooser. */
 export const EP_LIST_WORKSPACES = 'listWorkspaces';
+/** Read the selected instance's registered workspace and effective session directory. */
+export const EP_GET_INSTANCE_WORKSPACE = 'getInstanceWorkspace';
+export const EP_SET_INSTANCE_WORKSPACE = 'setInstanceWorkspace';
 /** 模板列表端点名（角色/任务/数据库三类共用）。 */
 export const EP_LIST_TEMPLATES = 'listTemplates';
 /** 保存模板。 */
@@ -438,6 +441,8 @@ export const ENDPOINT_NAMES = [
     'serviceDebug',
     'createSession',
     'listWorkspaces',
+    'getInstanceWorkspace',
+    'setInstanceWorkspace',
     'listTemplates',
     'putTemplate',
     'deleteTemplate',

@@ -107,7 +107,7 @@ export async function reconcileStaleRuns(store, options = {}) {
             endedAt,
             summary: '宿主进程重启，运行已中断（可恢复）',
             nodes: run.nodes.map((node) => node.status === 'running'
-                ? { ...node, status: 'pending', endedAt }
+                ? { ...node, status: 'pending', endedAt, recovery: { previousStatus: 'running', needsReconcile: true } }
                 : node),
         });
         changed += 1;

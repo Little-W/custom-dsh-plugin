@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { access, readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { apply, inject, GLOBAL_AGENT_RULES, GLOBAL_SEARCH_GUIDANCE, GLOBAL_SHELL_GUIDANCE } from './global-behavior.js'
+import { apply, inject, GLOBAL_AGENT_RULES } from './global-behavior.js'
+
+const POLICY_NAME = 'studio:dsh-codex:global-behavior'
 
 function mountPolicy() {
   const sections = new Map()
@@ -20,17 +22,40 @@ test('global behavior mounts without shell, filesystem, or a preset-specific ser
   assert.deepEqual(inject, ['systemPrompt'])
   const { sections } = mountPolicy()
   assert.equal(sections.size, 1)
-  const policy = sections.get('studio:dsh-codex:global-behavior')
+  const policy = sections.get(POLICY_NAME)
   assert.equal(policy.text, GLOBAL_AGENT_RULES)
   assert.equal(policy.interpolate, false)
 })
 
-test('shell guidance preserves native instructions, tool contracts, and policy contexts', async () => {
+test('global policy distinguishes source edits, generated output, failures, and host stops', () => {
+  assert.match(GLOBAL_AGENT_RULES, /human-authored source text changes, use apply_patch when it is admitted/)
+  assert.match(GLOBAL_AGENT_RULES, /Build, test, formatter, and artifact-generation tools may produce their normal outputs/)
+  assert.match(GLOBAL_AGENT_RULES, /tool-local ABORTED result.*not by itself a user cancellation/)
+  assert.match(GLOBAL_AGENT_RULES, /Never blindly replay a command/)
+  assert.match(GLOBAL_AGENT_RULES, /Never restart a cancelled turn, automatically resume a paused goal/)
+  assert.match(GLOBAL_AGENT_RULES, /permission or approval denial/)
+  assert.doesNotMatch(GLOBAL_AGENT_RULES, /You are (?:Codex|a coding agent)|Discover plugin_preview|Chrome DevTools|shell.*remains available/)
+})
+
+test('delegation guidance groups substantial work and reuses existing children while preserving required roles', () => {
+  assert.match(GLOBAL_AGENT_RULES, /Treat delegation as an optional resource choice unless the user, assigned role, or workflow requires it/)
+  assert.match(GLOBAL_AGENT_RULES, /Group related discovery, implementation, and relevant verification into one coherent assignment/)
+  assert.match(GLOBAL_AGENT_RULES, /Reuse an appropriate continuable child for related follow-up work/)
+  assert.match(GLOBAL_AGENT_RULES, /avoid duplicate overlapping assignments/i)
+  assert.match(GLOBAL_AGENT_RULES, /Preserve workflow node ownership, required specialist reviews, explicit user requests/)
+})
+
+test('assembly preserves host personas, native tool instructions, contracts, and policy contexts', async () => {
   const { assemble } = mountPolicy()
   const assembly = Object.freeze({
     sections: Object.freeze([
+      Object.freeze({ name: 'harness:identity', text: 'You are an RTL verification specialist.' }),
+      Object.freeze({ name: 'deployment:persona-prefix', text: 'Follow the verification team role.' }),
       Object.freeze({ name: 'tool:bash', text: 'Check exit codes. Native sandbox escalation requires approval.', interpolate: false }),
       Object.freeze({ name: 'tool:pwsh', text: 'PowerShell native instructions.' }),
+      Object.freeze({ name: 'tool:grep', text: 'Call grep with pattern and path.' }),
+      Object.freeze({ name: 'tool:glob', text: 'Call glob with a pattern.' }),
+      Object.freeze({ name: 'tool:goal', text: 'Goal updates follow the host lifecycle.' }),
       Object.freeze({ name: 'plan:policy', text: 'Read-only plan mode.' }),
       Object.freeze({ name: 'tools:ptc-only', text: 'Use run_code and the SDK only.' }),
       Object.freeze({ name: 'toString', text: 'Unrelated section.' }),
@@ -42,51 +67,69 @@ test('shell guidance preserves native instructions, tool contracts, and policy c
   let nextCalls = 0
   const result = await assemble(assembly, {}, async () => { nextCalls += 1; return assembly })
   assert.equal(nextCalls, 1)
-  assert.equal(result.sections[0].text, `${assembly.sections[0].text}\n${GLOBAL_SHELL_GUIDANCE['tool:bash']}`)
-  assert.equal(result.sections[0].interpolate, false)
-  assert.equal(result.sections[1].text, `${assembly.sections[1].text}\n${GLOBAL_SHELL_GUIDANCE['tool:pwsh']}`)
-  for (const index of [2, 3, 4]) assert.equal(result.sections[index], assembly.sections[index])
+  assert.equal(result.sections.length, assembly.sections.length + 1)
+  for (const [index, section] of assembly.sections.entries()) assert.equal(result.sections[index], section)
   for (const field of ['contexts', 'variables', 'tools']) assert.equal(result[field], assembly[field])
-  assert.equal(assembly.sections[0].text, 'Check exit codes. Native sandbox escalation requires approval.')
-  assert.equal(await assemble(result, {}, async () => result), result, 'reassembly must not accumulate shell instructions')
+  assert.equal(await assemble(result, {}, async () => result), result, 'reassembly must not accumulate instructions')
 })
 
-test('global search guidance preserves DSH tools and supplements their bounded retrieval instructions', async () => {
+test('PTC-only and tool-free assemblies retain their available interfaces without fabricated tools', async () => {
   const { assemble } = mountPolicy()
+  for (const tools of [[], [{ name: 'run_code', parameters: { code: { type: 'string' } } }]]) {
+    const assembly = {
+      sections: [{ name: 'tools:ptc-only', text: 'Call run_code using the supplied SDK when it is enabled.' }],
+      tools,
+      contexts: [{ name: 'sandbox:policy', text: 'read-only' }],
+    }
+    const result = await assemble(assembly, {}, async () => assembly)
+    assert.equal(result.tools, assembly.tools)
+    assert.equal(result.contexts, assembly.contexts)
+    assert.equal(result.sections[0], assembly.sections[0])
+    assert.equal(result.sections.at(-1).text, GLOBAL_AGENT_RULES)
+    assert.equal(result.sections.filter(section => section.name.startsWith('tool:')).length, 0)
+  }
+})
+
+test('duplicate or stale plugin policy is normalized once without touching host sections', async () => {
+  const { assemble } = mountPolicy()
+  const role = Object.freeze({ name: 'harness:identity', text: 'Custom role.' })
   const assembly = {
-    sections: [
-      { name: 'tool:grep', text: 'Call grep with pattern and path.' },
-      { name: 'tool:glob', text: 'Call glob with a pattern.' },
-      { name: 'tool:bash', text: 'Native shell.' },
-    ],
-    tools: [{ name: 'bash' }, { name: 'read' }, { name: 'grep' }, { name: 'glob' }],
-    contexts: [],
+    sections: [role, { name: POLICY_NAME, text: 'Old plugin policy.' }, { name: POLICY_NAME, text: GLOBAL_AGENT_RULES }],
+    contexts: [], tools: [],
   }
   const result = await assemble(assembly, {}, async () => assembly)
-  assert.match(result.sections[0].text, /^Call grep with pattern and path\.\n/)
-  assert.match(result.sections[0].text, /Use DSH read for bounded.*Use shell rg/)
-  assert.match(result.sections[1].text, /^Call glob with a pattern\.\n/)
-  assert.match(GLOBAL_SEARCH_GUIDANCE, /read.*glob.*grep.*rg --files.*rg/)
-  assert.equal(result.tools, assembly.tools, 'prompt adaptation does not mutate or falsely remove runtime schemas')
-  assert.equal(await assemble(result, {}, async () => result), result, 'search guidance must not accumulate on reassembly')
+  assert.equal(result.sections.length, 2)
+  assert.equal(result.sections[0], role)
+  assert.equal(result.sections[1].text, GLOBAL_AGENT_RULES)
+  assert.equal(result.sections[1].interpolate, false)
+  assert.equal(await assemble(result, {}, async () => result), result)
 })
 
-test('PTC-only assemblies retain their original tool set without fabricated shell tools', async () => {
+test('global policy is restored after a downstream role filter without restoring discarded persona prose', async () => {
   const { assemble } = mountPolicy()
-  const assembly = {
-    sections: [{ name: 'tools:ptc-only', text: 'Call run_code using the supplied SDK.' }],
-    tools: [{ name: 'run_code', parameters: { code: { type: 'string' } } }],
-    contexts: [{ name: 'sandbox:policy', text: 'read-only' }],
+  const original = { sections: [{ name: 'harness:identity', text: 'Previous role.' }] }
+  const replacement = {
+    sections: [{ name: 'workflow:role', text: 'Current role.' }, { name: 'tool:bash', text: 'Native Bash job and approval rules.' }],
+    tools: [{ name: 'bash' }], contexts: [{ name: 'sandbox:policy', text: 'Read-only.' }],
   }
-  const result = await assemble(assembly, {}, async () => assembly)
-  assert.equal(result.tools, assembly.tools)
-  assert.equal(result.contexts, assembly.contexts)
-  assert.equal(result.sections[0], assembly.sections[0])
-  assert.equal(result.sections.at(-1).text, GLOBAL_AGENT_RULES)
+  const result = await assemble(original, {}, async () => replacement)
+  for (const [index, section] of replacement.sections.entries()) assert.equal(result.sections[index], section)
+  assert.equal(result.tools, replacement.tools)
+  assert.equal(result.contexts, replacement.contexts)
+  assert.ok(!result.sections.some(section => section.name === 'harness:identity'))
+  assert.equal(result.sections.at(-1).name, POLICY_NAME)
 })
 
-test('global evidence policy survives workflow role prose filters in both assembly orders', async () => {
-  const { createChildPromptSetup } = await import('../visual-workflow/lib/agent/prompt-setup.js')
+test('external workflow role filters preserve policy in both assembly orders', async t => {
+  const workflowModule = new URL('../visual-workflow/lib/agent/prompt-setup.js', import.meta.url)
+  try {
+    await access(workflowModule)
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    t.skip('External visual-workflow integration is not included in this standalone plugin package.')
+    return
+  }
+  const { createChildPromptSetup } = await import(workflowModule.href)
   const setup = createChildPromptSetup()
   let filter
   setup.registerGlobalAssemblyHook({ on(_name, listener) { filter = listener; return () => {} } })
@@ -94,7 +137,7 @@ test('global evidence policy survives workflow role prose filters in both assemb
   const input = {
     sections: [
       { name: 'harness:identity', text: 'Persona.' },
-      { name: 'studio:dsh-codex:global-behavior', text: GLOBAL_AGENT_RULES },
+      { name: POLICY_NAME, text: GLOBAL_AGENT_RULES },
       { name: 'studio:plugin-preview:guidance', text: 'Inspect the actual preview.' },
       { name: 'tools:ptc-only', text: 'Use run_code.' },
     ],
@@ -106,7 +149,7 @@ test('global evidence policy survives workflow role prose filters in both assemb
       await filter(input, {}, () => assemble(input, {}, async () => input)),
     ]) {
       assert.equal(result.tools, input.tools)
-      assert.ok(result.sections.some(section => section.name === 'studio:dsh-codex:global-behavior'))
+      assert.ok(result.sections.some(section => section.name === POLICY_NAME))
       assert.ok(result.sections.some(section => section.name === 'studio:plugin-preview:guidance'))
       assert.ok(result.sections.some(section => section.name === 'tools:ptc-only'))
       assert.ok(!result.sections.some(section => section.name === 'harness:identity'))
@@ -114,25 +157,22 @@ test('global evidence policy survives workflow role prose filters in both assemb
   })
 })
 
-test('behavior middleware enhances the downstream preset replacement rather than stale input', async () => {
-  const { assemble } = mountPolicy()
-  const original = { sections: [{ name: 'tool:bash', text: 'Original shell.' }] }
-  const replacement = { sections: [{ name: 'tool:bash', text: 'Codex native Bash and job rules.' }] }
-  const result = await assemble(original, {}, async () => replacement)
-  assert.equal(result.sections[0].text, `${replacement.sections[0].text}\n${GLOBAL_SHELL_GUIDANCE['tool:bash']}`)
+test('generic template remains a neutral identity plus the current execution guidance', async () => {
+  const generic = await readFile(new URL('./prompts/generic.md', import.meta.url), 'utf8')
+  assert.match(generic, /assigned role/)
+  assert.equal((generic.match(/\$\{DSH_TOOL_GUIDANCE\}/g) ?? []).length, 1)
+  assert.doesNotMatch(generic, /Codex|coding agent|apply_patch|permissions|##/)
 })
 
-test('the shipped bundle mounts and exports global behavior outside the Codex preset', async () => {
+test('the shipped bundle mounts global behavior without a separate Codex preset', async () => {
   const [patch, pkg] = await Promise.all([
     readFile(new URL('./cordis.patch.yml', import.meta.url), 'utf8'),
     readFile(new URL('./package.json', import.meta.url), 'utf8').then(JSON.parse),
   ])
-  const globalIndex = patch.indexOf('id: studio-dsh-codex-global-behavior')
-  assert.ok(globalIndex >= 0 && globalIndex < patch.indexOf('id: preset-codex'))
+  assert.match(patch, /id: studio-dsh-codex-global-behavior/)
+  assert.doesNotMatch(patch, /id:\s*preset-codex\b|name:\s*Codex 编程助手/)
   assert.equal(pkg.exports['./global-behavior'], './global-behavior.js')
   assert.ok(pkg.files.includes('global-behavior.js'))
-  assert.match(patch, /id: tool-fs-search\n\s+name: '@deepseek-ai\/dsh-tool-fs-search'/)
-  assert.doesNotMatch(patch, /id: tool-fs-search\n\s+name: '@deepseek-ai\/dsh-tool-fs-search'\n\s+disabled:/)
   const exported = await import(pkg.exports['./global-behavior'])
   assert.equal(exported.apply, apply)
 })

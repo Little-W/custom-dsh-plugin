@@ -50,6 +50,7 @@ export const TOOL_ZH = {
     wf_experience_feedback: '提交已使用经验的四维评价（任务收尾阶段，与经验学习同阶段）',
     wf_knowledge_capture: '沉淀可复用的工作流技能或已修复的错误教训',
     wf_knowledge_recall: '召回知识库：自迭代指引 / 摘要检索 / 按 id 读全文',
+    wf_knowledge_manage: '管理纠错记忆与技能：查询、核验、升级模板、更新和删除',
 };
 /** 内置常用工具英文描述映射（与 TOOL_ZH 同键；未命中回退 schema 原文，不加 [EN] 前缀）。 */
 export const TOOL_EN = {
@@ -91,6 +92,7 @@ export const TOOL_EN = {
     wf_experience_feedback: 'Rate the experiences you used (four dimensions; task wrap-up stage)',
     wf_knowledge_capture: 'Capture a reusable workflow skill or a diagnosed error lesson',
     wf_knowledge_recall: 'Read the knowledge base: guide / summary recall / full entries by id',
+    wf_knowledge_manage: 'Review feedback and manage reusable skills: list / promote / update / delete',
 };
 /**
  * 组合管理卡片描述（纯函数，导出供单测）：

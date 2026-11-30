@@ -1,6 +1,6 @@
 # 外置 DSH 插件
 
-本目录中的插件面向官方 DSH `0.2.2-rc.1` 插件加载器。服务端入口已构建为独立文件，不引用 `@agent-studio/studio-core` 或其他 Agent Studio 包；前端资源也随包提供。
+本目录中的插件适用于 DSH `0.2.2-rc.1`，包含服务端入口和前端资源。
 
 各插件通过 DSH 官方服务接口接入宿主，并随包提供前端资源。OpenCode 模型提供商已将 OpenCode 与 Effect 运行时代码打包进入口，实际外部依赖以各插件的 package.json 为准。
 
@@ -16,3 +16,4 @@
 - `web-search`：可配置的网页搜索提供商。
 - `chrome-devtools`：接入 Chrome DevTools，提供页面检查、浏览器操作与截图工具。
 - `plugin-preview`：明确的手机/桌面模式，自动配置并核验 Chrome UA、触控、DPR 和移动视口，展示真实画面；支持布局设备框与 UI 风格设计 skill。
+- `prompt-studio`：提示词工坊，支持标签检索、画布布局编辑、提示词生成和导出。

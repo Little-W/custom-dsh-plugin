@@ -5,6 +5,10 @@ import type { RunSnapshot, RunStatus } from '../shared/types.js';
 import type { AgentHost, NodeRunner, OrchestratorConfig, OrchestratorLogger, ParentModelSelectionLike, ParentPromptSetupLike } from './seams.js';
 /** 单次运行的内存条目（旧项目 entry 同构：快照 + 护栏计数 + in-flight 表）。 */
 export interface RunEntry {
+    /** Ordered native-state capture and atomic run persistence. */
+    checkpointWrite?: Promise<void>;
+    checkpointTask?: Promise<void>;
+    checkpointDirty?: boolean;
     /** 运行级取消控制器（停止/终止/插件卸载时 abort；阻塞中的 wait/提问随之取消）。 */
     controller: AbortController;
     /** 运行快照（状态机事实源；持久化副本经 store.saveRun）。 */

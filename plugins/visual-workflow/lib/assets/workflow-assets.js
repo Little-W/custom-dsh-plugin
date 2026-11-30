@@ -13,7 +13,7 @@
 //
 // 归档语义：删除 workflow_asset_active 行即归档；历史行与角色资产全部保留（流程归档
 // 不触发角色归档：流程代表「对未来编排的参考」，角色代表「执行约束的参考」，二者解耦）。
-import { normalizeLegacyNodes } from '../graph/index.js';
+import { migrateReferenceEdges, normalizeLegacyNodes } from '../graph/index.js';
 import { assetNotFound, assetVersionNotFound } from './errors.js';
 import { stableStringify } from './fingerprint.js';
 import { versionRowId } from './ids.js';
@@ -672,7 +672,7 @@ function rebuildNodes(ctx, assetId, row) {
 }
 /** 版本行 → 详情契约（nodes 已重建）。 */
 function workflowDetailOf(ctx, row) {
-    return {
+    return migrateReferenceEdges({
         assetId: row.assetId,
         versionId: row.versionId,
         rowId: row.id,
@@ -685,7 +685,7 @@ function workflowDetailOf(ctx, row) {
         roleVersionIds: row.roleVersionIds,
         ...(row.sourceTemplateId ? { sourceTemplateId: row.sourceTemplateId } : {}),
         createdAt: row.createdAt,
-    };
+    });
 }
 /** 子代理角色节点壳：只保留结构字段（内容字段由角色版本行回填）。 */
 function roleShellOf(node) {

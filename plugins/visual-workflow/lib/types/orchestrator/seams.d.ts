@@ -151,6 +151,9 @@ export type TurnEndInfo = {
 };
 /** 父代理侧宿主能力（会话根 Agent 服务；index.ts 的 CordisAgentHost 实现）。 */
 export interface AgentHost {
+    liveDescendantSessionIds?(sessionId: string): string[];
+    captureSessionState?(sessionId: string): Promise<import('../shared/run-types.js').ConversationCheckpoint | null>;
+    getChildAgent?(childId: string): { status?: string } | null;
     /** agents 服务是否可用。 */
     available(): boolean;
     /** 取会话根 Agent；未激活返回 null。 */
@@ -210,6 +213,7 @@ export interface OrchestratorLogger {
 }
 /** 子代理/父代理角色提示词状态（编排器只表达「要注入什么文本与两个开关」）。 */
 export interface PromptStateLike {
+    runtimeContext?: () => string;
     /** 角色 Prompt 文本（可为空）。 */
     systemPrompt: string;
     /** 官方系统提示词注入开关（默认 true）。 */

@@ -171,6 +171,9 @@ export interface CatalogGroupNodeEntry {
     kind: 'group';
     label: string;
     collabPrompt: string;
+    dynamic: boolean;
+    maxMembers: number;
+    memberRolePrompt: string;
     memberIds: string[];
     /**
      * 恒为 false：Team 卡片是包裹层，不是调度目标（对它调用 wf_run_node 会被运行时拒绝）。

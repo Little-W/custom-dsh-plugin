@@ -61,6 +61,7 @@ const ENVIRONMENT_FACT_SECTIONS = ['deployment:persona-suffix'];
 // Deployment-wide execution/verification rules are operational policy, not
 // a role persona. Role prose switches must not erase them in any hook order.
 const OPERATIONAL_POLICY_SECTIONS = [
+    'visual-workflow:knowledge',
     'studio:dsh-codex:global-behavior',
     'studio:dsh-codex:global-file-edit',
     'studio:plugin-preview:guidance',
@@ -176,6 +177,16 @@ function registerPromptOnCtx(childCtx, ref) {
         return applyPromptStateToAssembly(assembly, ref, sectionRegistered);
     });
     disposers.push(disposeAssembly);
+    if (typeof ref.runtimeContext === 'function' && typeof sys?.context === 'function') {
+        try {
+            const disposeContext = sys.context({ name: 'visual-workflow:run-state', order: 135,
+                required: true, interpolate: false, text: () => ref.runtimeContext?.() ?? '' });
+            if (typeof disposeContext === 'function') disposers.push(disposeContext);
+        } catch (error) {
+            for (const dispose of disposers.reverse()) dispose();
+            throw error;
+        }
+    }
     return () => {
         for (const dispose of disposers) {
             try {
@@ -232,18 +243,28 @@ export function createChildPromptSetup() {
         if (!ctx || typeof ctx !== 'object')
             return;
         let ref = parentRefs.get(sessionId);
+        // A resumed Session has the same id but a NEW Agent scope. Updating
+        // the old ref alone leaves the replacement Agent with its default role.
+        if (ref && ref.ctx !== ctx) {
+            ref.dispose?.();
+            parentRefs.delete(sessionId);
+            ref = undefined;
+        }
         if (!ref) {
             ref = {
                 systemPrompt: String(state.systemPrompt ?? ''),
                 injectSystemPrompt: state.injectSystemPrompt !== false,
                 injectToolSections: state.injectToolSections !== false,
+                runtimeContext: state.runtimeContext,
+                ctx,
             };
+            ref.dispose = registerPromptOnCtx(ctx, ref);
             parentRefs.set(sessionId, ref);
-            registerPromptOnCtx(ctx, ref);
         }
         ref.systemPrompt = String(state.systemPrompt ?? '');
         ref.injectSystemPrompt = state.injectSystemPrompt !== false;
         ref.injectToolSections = state.injectToolSections !== false;
+        ref.runtimeContext = state.runtimeContext;
     };
     /**
      * 全局 unscoped 瀑布（host 层，与工具开关瀑布同构）。宿主在初始化时注册到自身

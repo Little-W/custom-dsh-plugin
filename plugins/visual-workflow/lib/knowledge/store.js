@@ -5,10 +5,12 @@
 // 边界：本文件只负责「字节 ↔ 对象」，不判断知识是否值得写、不生成检索摘要、
 // 不注册技能。所有写入采用「临时文件 + rename」的原子替换；同一进程内的
 // 读改写（教训合并、索引更新）按 key 串行，避免并发工具调用互相覆盖。
-import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, stat, writeFile, unlink } from 'node:fs/promises';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { basename, dirname, join } from 'node:path';
-import { randomBytes } from 'node:crypto';
-import { KNOWLEDGE_SCHEMA_VERSION, LESSON_ID_PATTERN, lessonPathOf, lessonsDirOf, knowledgeRootOf, skillsIndexPathOf, userSkillPathOf, userSkillsRootOf, } from './constants.js';
+import { createHash, randomBytes } from 'node:crypto';
+import { withJsonLock } from '../storage/atomic.js';
+import { FEEDBACK_ID_PATTERN, KNOWLEDGE_SCHEMA_VERSION, LESSON_ID_PATTERN, MAX_SKILL_NAME, SKILL_NAME_PATTERN, SKILL_NAME_PREFIX, lessonPathOf, lessonsDirOf, knowledgeRootOf, skillsIndexPathOf, userSkillPathOf, userSkillsRootOf, } from './constants.js';
 /** 是否为普通对象（索引/教训结构校验用）。 */
 function isPlainObject(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -47,7 +49,7 @@ function isLesson(value) {
 }
 /** 技能索引条目结构校验。 */
 function isSkillEntry(value) {
-    return isPlainObject(value) && typeof value.name === 'string' && value.name.length > 0;
+    return isPlainObject(value) && typeof value.name === 'string' && value.name.length <= MAX_SKILL_NAME && value.name.startsWith(SKILL_NAME_PREFIX) && SKILL_NAME_PATTERN.test(value.name);
 }
 export class KnowledgeStore {
     constructor(dataDir, options = {}) {
@@ -62,14 +64,40 @@ export class KnowledgeStore {
         this.indexPath = skillsIndexPathOf(root);
         this.skillsRoot = userSkillsRootOf(this.env);
         this.locks = new Map();
+        this.skillIO = new AsyncLocalStorage();
     }
     /** 建立必要的目录（幂等）。 */
     async init() {
         await mkdir(this.root, { recursive: true });
         await mkdir(this.lessonsDir, { recursive: true });
+        await this.upgradeSkillMetadata();
         return this;
     }
-    /** 同 key 串行执行读改写（仅进程内；跨进程依赖原子 rename 的最终一致性）。 */
+    /** Initialize version metadata for indexed skills while preserving their content and history. */
+    async upgradeSkillMetadata() {
+        return this._withLock('skills-index', async () => {
+            const index = await this.readIndex();
+            let changed = false;
+            for (const [name, entry] of Object.entries(index.skills)) {
+                if (!isSkillEntry(entry) || entry.name !== name) continue;
+                const next = { ...entry };
+                if (!Number.isSafeInteger(next.revision) || next.revision < 1) next.revision = 1;
+                if (!entry.deletedAt && !/^[a-f0-9]{64}$/.test(String(next.contentHash ?? ''))) {
+                    try {
+                        next.contentHash = createHash('sha256').update(await this.readSkillMarkdown(name)).digest('hex');
+                    } catch (error) {
+                        if (error.code !== 'ENOENT') throw error;
+                    }
+                }
+                if (next.revision !== entry.revision || next.contentHash !== entry.contentHash) {
+                    index.skills[name] = next;
+                    changed = true;
+                }
+            }
+            if (changed) await this._writeAtomic(this.indexPath, `${JSON.stringify(index, null, 2)}\n`);
+        });
+    }
+    /** 同 key 的读改写经进程内队列与宿主磁盘锁串行，防止跨会话/进程丢失更新。 */
     async _withLock(key, task) {
         const previous = this.locks.get(key) ?? Promise.resolve();
         let release;
@@ -79,7 +107,7 @@ export class KnowledgeStore {
         this.locks.set(key, current);
         await previous.catch(() => { });
         try {
-            return await task();
+            return await withJsonLock(join(this.root, '.locks', createHash('sha256').update(key).digest('hex')), task);
         }
         finally {
             release();
@@ -122,6 +150,7 @@ export class KnowledgeStore {
         const index = await this.readIndex();
         return Object.values(index.skills)
             .filter(isSkillEntry)
+            .filter(entry => !entry.deletedAt)
             .map((entry) => ({ ...entry }))
             .sort((left, right) => String(right.updatedAt ?? '').localeCompare(String(left.updatedAt ?? '')));
     }
@@ -129,7 +158,7 @@ export class KnowledgeStore {
     async getSkillEntry(name) {
         const index = await this.readIndex();
         const entry = index.skills[String(name ?? '')];
-        return isSkillEntry(entry) ? { ...entry } : null;
+        return isSkillEntry(entry) && entry.name === name ? { ...entry } : null;
     }
     /** 写入/更新单个技能索引条目（串行读改写）。 */
     async putSkillEntry(entry) {
@@ -178,7 +207,36 @@ export class KnowledgeStore {
     }
     /** 原子写入 SKILL.md。 */
     async writeSkillMarkdown(name, markdown) {
+        const io = this.skillIO.getStore();
+        if (io) return io.write(this.skillPathOf(name), markdown);
         await this._writeAtomic(userSkillPathOf(name, this.env), markdown);
+    }
+    async deleteSkillMarkdown(name) {
+        const io = this.skillIO.getStore();
+        if (io) return io.delete(this.skillPathOf(name));
+        await unlink(this.skillPathOf(name));
+    }
+    async listFeedback() {
+        const directory = join(this.root, 'feedback');
+        let names;
+        try { names = await readdir(directory); }
+        catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+        const entries = [];
+        for (const name of names) {
+            if (!FEEDBACK_ID_PATTERN.test(name.replace(/\.json$/, ''))) continue;
+            const entry = await this._readJson(join(directory, name));
+            if (entry?.kind === 'user_feedback' && FEEDBACK_ID_PATTERN.test(entry.id)) entries.push(entry);
+        }
+        return entries.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+    }
+    async getFeedback(id) {
+        if (!FEEDBACK_ID_PATTERN.test(String(id))) return null;
+        return await this._readJson(join(this.root, 'feedback', `${id}.json`)) ?? null;
+    }
+    async writeFeedback(entry) {
+        if (!FEEDBACK_ID_PATTERN.test(entry.id)) throw new Error('invalid feedback id');
+        await this._writeAtomic(join(this.root, 'feedback', `${entry.id}.json`), `${JSON.stringify(entry, null, 2)}\n`);
+        return entry;
     }
     // ── 错误教训 ────────────────────────────────────────────────────────
     /** 全部教训（按 updatedAt 降序；损坏文件跳过并记日志）。 */

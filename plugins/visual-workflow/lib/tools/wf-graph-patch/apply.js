@@ -335,11 +335,14 @@ function applyGraphOpsInPlace(doc, ops, mode, outcome, templateEditing = false) 
                         label: String(data.label ?? node.id),
                         collabPrompt: String(data.collabPrompt ?? ''),
                         memberIds: [],
+                        dynamic: data.dynamic === true,
+                        maxMembers: Number(data.maxMembers ?? 4),
+                        memberRolePrompt: String(data.memberRolePrompt ?? ''),
                         // Team 卡片尺寸（视图数据；缺省与画布默认一致）
                         size: data.size ?? { w: 300, h: 220 },
                     };
                 }
-                if (node.kind === 'task') {
+                if (node.kind === 'task' || node.kind === 'resource') {
                     // 任务节点只落 label/content；旧受管字段（fileKind/managedPath/files）随形态退役。
                     ;
                     node.data = normalizeTaskNodeData((raw.data ?? {}), id);
@@ -426,10 +429,10 @@ function applyGraphOpsInPlace(doc, ops, mode, outcome, templateEditing = false) 
                     else
                         delete node.data;
                 }
-                else if (node.kind === 'task' || String(node.kind ?? '') === 'file') {
+                else if (node.kind === 'task' || node.kind === 'resource' || String(node.kind ?? '') === 'file') {
                     // 任务节点：合并后只保留 label/content；旧 file 节点（读取兼容前）一并落任务形状。
                     const target = node;
-                    target.kind = 'task';
+                    if (target.kind === 'file') target.kind = 'task';
                     target.data = normalizeTaskNodeData({ ...(target.data ?? {}), ...patch }, nodeId);
                 }
                 else {
@@ -582,6 +585,9 @@ function applyGraphOpsInPlace(doc, ops, mode, outcome, templateEditing = false) 
                             label: String(op.label ?? groupId),
                             collabPrompt: String(op.collabPrompt ?? ''),
                             memberIds: [],
+                            dynamic: op.dynamic === true,
+                            maxMembers: Number(op.maxMembers ?? 4),
+                            memberRolePrompt: String(op.memberRolePrompt ?? ''),
                             size: { w: 300, h: 220 },
                         },
                     }];

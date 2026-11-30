@@ -6,6 +6,9 @@
 // 判重与落库事务都在经验域内完成，因此编辑保存只透传语义字段补丁。
 // 经验**没有版本控制**，因此本组没有版本列表与回滚端点：状态切换只有归档 / 恢复两条
 // （见 shared/protocol.ts 的端点语义说明）。
+import { KnowledgeStore } from '../knowledge/store.js';
+import { manageKnowledge } from '../knowledge/management.js';
+import { knowledgeMetadata } from '../knowledge/metadata.js';
 import { ERR_EXPERIENCE_BAD_ARGS } from '../shared/protocol.js';
 import { EXPERIENCE_LIST_MAX_LIMIT } from '../assets/index.js';
 import { httpError } from './http.js';
@@ -84,7 +87,16 @@ export class ExperienceEndpoints extends VisualWorkflowApiBase {
      * 上限用经验域导出的同一常量：界面列表面向人工管理，不需要无限拉取。
      */
     async listExperiences() {
-        return requireExperience(this.host).list({ limit: EXPERIENCE_LIST_MAX_LIMIT });
+        const experience = await requireExperience(this.host).list({ limit: EXPERIENCE_LIST_MAX_LIMIT });
+        const store = new KnowledgeStore(this.host.dataDir);
+        const [skills, lessons, feedback] = await Promise.all([store.listSkillEntries(), store.listLessons(), store.listFeedback()]);
+        const skillRows = await Promise.all(skills.slice(0, 200).map(async entry => {
+            try { return { id: entry.name, knowledgeKind: 'workflow_skill', active: true, responsibility: knowledgeMetadata(entry).title, topic: knowledgeMetadata(entry).topic, revision: entry.revision ?? 1, taskType: entry.description, principle: entry.whenToUse, content: await store.readSkillBody(entry.name) }; }
+            catch { return null; }
+        }));
+        const lessonRows = lessons.slice(0, 200).map(entry => ({ id: entry.id, knowledgeKind: 'error_lesson', active: true, responsibility: knowledgeMetadata(entry).title, topic: knowledgeMetadata(entry).topic, revision: entry.revision ?? 1, taskType: entry.context, principle: entry.optimization || entry.resolution, content: [`## 问题\n${entry.problem}`, `## 原因\n${entry.rootCause}`, `## 处理\n${entry.resolution}`, entry.optimization ? `## 优化\n${entry.optimization}` : '', entry.context ? `## 适用范围\n${entry.context}` : ''].filter(Boolean).join('\n\n') }));
+        const feedbackRows = feedback.filter(entry => entry.status === 'accepted').slice(0, 200).map(entry => ({ id: entry.id, knowledgeKind: 'user_feedback', active: true, responsibility: knowledgeMetadata(entry).title, topic: knowledgeMetadata(entry).topic, revision: entry.revision ?? 1, principle: entry.summary, content: entry.summary }));
+        return [...experience, ...skillRows.filter(Boolean), ...lessonRows, ...feedbackRows];
     }
     /**
      * 保存经验（就地改写语义字段；无版本语义，不产生历史行）。
@@ -92,6 +104,12 @@ export class ExperienceEndpoints extends VisualWorkflowApiBase {
      */
     async saveExperience(args) {
         const experienceId = requireExperienceId(args);
+        if (args?.knowledgeKind) {
+            if (!['workflow_skill', 'error_lesson', 'user_feedback'].includes(args.knowledgeKind)) throw experienceBadArgs('invalid knowledge kind');
+            const expectedPrefix = { workflow_skill: 'wf-', error_lesson: 'lesson-', user_feedback: 'feedback-' }[args.knowledgeKind];
+            if (!experienceId.startsWith(expectedPrefix)) throw experienceBadArgs('knowledge id does not match kind');
+            return manageKnowledge({ store: new KnowledgeStore(this.host.dataDir), now: Date.now }, { action: 'update_metadata', id: experienceId, expectedRevision: args.expectedRevision, title: args.patch?.title, topic: args.patch?.topic });
+        }
         const patch = requirePatch(args?.patch);
         return requireExperience(this.host).update({ experienceId, patch });
     }

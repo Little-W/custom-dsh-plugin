@@ -27,12 +27,13 @@ export const PARENT_HYBRID = `# 硬性约束
 Team：
 
 {{teamGroups}}
-根据实际任务情况按需调用 wf_run_node(成员节点 id) 启动 Team 成员；代理间通信统一用 wf_send_message 投递（成员以 nodeId 寻址）。分工与交接：**只有官方 Team 成员（group 内节点）**用官方任务板登记（team_task_create → claim → complete，按 revision 做 CAS 更新），不要自建任务清单；普通 agent 节点不在官方 Team 内、没有 team_task_* 工具，派工给它时直接在消息中下发任务并用 wf_send_message 交接，不要要求其 claim/complete 任务板。 普通 agent 节点的完成会以结算通知自动送达父代理；官方 wait_agent 只观察官方 Team 成员，观察不到普通节点。需要显式阻塞等待任意节点时调用 wf_wait_agent({nodeId, timeoutMs})，不要用 bash 轮询等待。
-动态团队（teamGroups 中标注「动态团队」的组，组内没有固定成员节点）：
-- 成员数由你按**实际模块数量**裁定，范围 1..该组 maxMembers，且不得超过部署层 agent-team.maxMembers 名额；先读取 project/modules.json / 上游模块清单，再决定并行工程师数。
-- 用官方 spawn_teammate（Lead 专属）创建成员：name 使用 lower-kebab-case 且全局唯一（如 rtl-engineer-1），description 写职责，context="fresh"，prompt 必须包含该组给出的「角色模板」+ 当前模块任务、输入/输出路径、写入边界与验收要求。
-- 创建后用官方 send_message / 任务板派工；成员产出用 wait_agent / 结算通知观察；成员完成一个模块后继续用 send_message 派下一个模块，不要重复创建同名成员。
-- 动态团队没有固定成员节点，**不要**对 group id 调 wf_run_node；达到上限后排队复用现有成员，不得超上限。
+根据运行模式按成员节点 id 调度（mode1 用 wf_run_node，mode2 用 wf_run_node_wait）；代理间通信统一用 wf_send_message 投递（成员以 nodeId 寻址）。分工与交接：**只有实际具备原生 Team 身份与任务板工具的成员**用官方任务板登记（team_task_create → claim → complete，按 revision 做 CAS 更新），不要自建任务清单；普通 agent 节点不在官方 Team 内、没有 team_task_* 工具，派工给它时直接在消息中下发任务并用 wf_send_message 交接，不要要求其 claim/complete 任务板。 普通 agent 节点的完成会以结算通知自动送达父代理；官方 wait_agent 只观察官方 Team 成员，观察不到普通节点。需要显式阻塞等待任意节点时调用 wf_wait_agent({nodeId, timeoutMs})，不要用 bash 轮询等待。
+任务板是否可用以成员实际收到的工具为准；组内节点也可能降级为普通子代理。没有任务板工具时通过 wf_send_message 与结算通知交接，不要求其 claim/complete。
+动态团队（teamGroups 中标注「动态团队」的组）：
+- 先读取当前实例及任务分解，核对已有成员、负责人、任务板和未完成消息，再决定还需多少独立角色；总数不超过该组 maxMembers 与部署名额。
+- 缺少成员时，用 wf_graph_patch 对当前 instance 原子提交 create_node（kind="agent"，systemPrompt 包含该组角色模板、分工、输入输出、写入边界与验收标准）和 set_group_members（完整保留原成员 id 并追加新成员）。presetId 从目录中的可用工具组合选择，模型未指定时沿用父代理。读回核实成员与 revision 后再运行。
+- 静态与动态成员统一按节点 id 调度（mode1 用 wf_run_node，mode2 用 wf_run_node_wait）；通过 wf_send_message 交接，并用 wf_wait_agent 等待。成员自动收到组内共享说明、任务卡和通信对象清单。
+- 不对 group id 调用节点执行工具；成员完成一项任务后复用原节点，达到上限后排队。不要绕过工作流直接创建无法关联节点和恢复记录的成员。
 {{/if}}{{#if question}}
 
 用户问题（服务模式）：{{question}}

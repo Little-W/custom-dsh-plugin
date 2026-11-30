@@ -513,6 +513,18 @@ var import_jsx_runtime3 = require("react/jsx-runtime");
 function registerSessionResumeNotice(slots) {
   function ResumeTrigger(props) {
     const source = props.node.data.source;
+    if ((source?.kind === "studio-continuation" || source?.kind === "visual-workflow-resume") && typeof source.failure?.message === "string") {
+      const failure = /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "studio-resume-failure", role: "status", "data-studio-resume-failure": "", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("strong", { children: "上次运行失败" }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { children: source.failure.message }),
+        source.failure.code && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("code", { children: source.failure.code })
+      ] });
+      if (source.form !== "notice") return failure;
+      return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { children: [failure, /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("details", { className: "studio-resume-notice", "data-studio-resume-notice": "", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("summary", { children: [/* @__PURE__ */ (0, import_jsx_runtime3.jsx)(RotateCcw, { size: 14, strokeWidth: 1.5, "aria-hidden": "true" }), /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { children: source.summary })] }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("pre", { children: props.node.data.content.filter((block) => block.type === "text").map((block) => block.text ?? "").join("\n") })
+      ] })] });
+    }
     if (source?.form === "notice" && typeof source.summary === "string" && (source.kind === "visual-workflow-resume" || source.kind === "studio-continuation")) {
       return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("details", { className: "studio-resume-notice", "data-studio-resume-notice": "", children: [
         /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("summary", { children: [
@@ -530,6 +542,10 @@ function registerSessionResumeNotice(slots) {
   return slots.register({ name: "conversation.chat.node", key: "turn-trigger", priority: -10, locale: "chat" }, ResumeTrigger);
 }
 var resumeNoticeStyles = `
+.studio-resume-failure { display:flex; align-items:baseline; gap:8px; margin:12px 0; color:var(--dsw-alias-state-danger-primary,#b42318); font-size:13px; line-height:20px; overflow-wrap:anywhere; }
+.studio-resume-failure strong { flex:none; font-weight:600; }
+.studio-resume-failure span { min-width:0; white-space:pre-wrap; }
+.studio-resume-failure code { flex:none; color:var(--dsw-alias-text-secondary,#68778d); }
 .studio-resume-notice { margin:12px 0; color:var(--dsw-alias-text-secondary, #68778d); font-size:13px; line-height:20px; }
 .studio-resume-notice > summary { display:flex; align-items:center; gap:8px; width:fit-content; cursor:pointer; list-style:none; border-radius:6px; }
 .studio-resume-notice > summary::-webkit-details-marker { display:none; }

@@ -12,7 +12,7 @@ You are executing node "{{nodeLabel}}".
 {{/if}}
 ## Session isolation (mandatory)
 
-The current session working directory is the only workspace for this run. A new session starts from scratch: do not read or search other session directories, the parent \`sessions/\` directory, or SPEC/RTL/reports/logs from a previous run, and do not treat them as context or an inherited baseline. Read only inputs explicitly provided in this session and files created in this session; ignore and regenerate stale artifacts. If an external baseline is truly required, confirm it with the parent first and record its scope.
+Inspect existing project code and artifacts in the authorized workspace, using the parent's assignment and upstream results. Continuing after a pause, interruption, context compaction or host restart resumes the original task: retain its session history, accepted outputs, task owners and unfinished work; check existing changes before continuing. A changed run id does not require regeneration or clearing state. Do not search unrelated session directories or reuse their private artifacts; use external baselines only within explicit user or parent authorization. Native file, Shell, sandbox and approval limits still apply.
 
 ## Workflow context
 
@@ -33,7 +33,7 @@ Database tool instructions: {{dbToolHint}}
 {{/if}}
 ## Reachable agents
 
-Use wf_send_message to exchange information with other agents: put the identifier shown in parentheses in target and a self-contained message in message.
+When wf_send_message is in your tool set, use it to exchange information: put the identifier shown in parentheses in target and a self-contained message in message. If unavailable, include the handoff in your final reply for the native settlement notice to deliver to the parent; do not call missing tools. Task-board operations likewise depend on your actual tools and native membership.
 
 {{commTargets}}
 {{#if collabNote}}

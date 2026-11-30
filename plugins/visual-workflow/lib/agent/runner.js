@@ -327,7 +327,7 @@ const TEAM_BLOCKED_ALLOW_TOOLS = TEAM_TOOL_NAMES;
 const NON_TEAM_TOOL_BOUNDARY = [
     '## 工具能力边界（普通 agent 节点）',
     '你不在官方 Team 内，没有 team_task_create / team_task_list / team_task_get / team_task_update 工具。',
-    '不要承诺 claim/complete 任务板任务；分工与交接直接调用 wf_send_message(target="parent") 汇报。',
+    '不要承诺 claim/complete 任务板任务；有 wf_send_message 时向 target="parent" 汇报，否则在最终回复中交接，由结算通知送达父代理。',
 ].join('\n');
 /** 普通可延续子代理路径专用：追加任务板工具能力边界（Team 成员路径不经过此函数）。 */
 function rolePromptWithToolBoundary(rolePrompt) {
@@ -473,6 +473,25 @@ export class NodeAgentRunner {
         return this.members.memberStatusOf(sessionId, nodeId);
     }
     // ---- NodeRunner 契约 -------------------------------------------------------
+    /** Reconstruct composition from the saved workflow before native cold
+     * resume publishes the same child identity. No alternate permissions path. */
+    async recoveryComposition(input) {
+        const node = input.node;
+        const tools = await resolveAgentTools({ store: this.deps.store, toolsView: this.deps.toolsView,
+            sessionId: input.sessionId, flowId: input.flowId, node,
+            disabledTools: await this.deps.toolSwitches?.(), ...(input.mode ? { mode: input.mode } : {}) });
+        const rolePrompt = await resolveRolePrompt(node);
+        // Group membership alone does not prove a native Team was created:
+        // deployments without Team support use ordinary continuable children.
+        const officialTeam = this.members.memberStatusOf(input.sessionId, node.id) !== null;
+        const promptState = { systemPrompt: officialTeam ? rolePrompt : rolePromptWithToolBoundary(rolePrompt),
+            injectSystemPrompt: node.data?.injectSystemPrompt !== false,
+            injectToolSections: node.data?.injectToolSections !== false };
+        const provider = String(node.data?.provider ?? '').trim(), model = String(node.data?.model ?? '').trim();
+        const reasoningEffort = String(input.thinking ?? node.data?.reasoning ?? '').trim();
+        const selection = provider && model ? { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) } : undefined;
+        return { tools, promptState, selection };
+    }
     /**
      * 异步启动一个节点任务（消息驱动，立即返回）：
      *   - 首次创建：任务块已在首条 prompt 注入，子代理立即开始执行；
@@ -501,7 +520,13 @@ export class NodeAgentRunner {
         const parent = this.requireParent(input.sessionId);
         if (!created) {
             // 相邻投递派发本轮任务（0.1.5-rc.1：sendMessage 优先，queuePrompt 兜底）
-            await this.deliverReuse(subagents, parent, childId, input.blocks, input.signal);
+            // Native sendMessage cold-resumes this durable child. Install its
+            // composition before the first resumed step, not after delivery.
+            const { tools, promptState, selection } = await this.recoveryComposition(input);
+            const deliver = () => this.deps.modelSelection.withPending(selection, () => this.deps.promptSetup.withPending(promptState,
+                () => this.deliverReuse(subagents, parent, childId, input.blocks, input.signal)));
+            if (this.deps.toolFilter) await this.deps.toolFilter.withPending(tools, deliver);
+            else await deliver();
         }
         this.attachModelSelection(childId, input);
         await this.attachPromptState(childId, input);
@@ -624,7 +649,8 @@ export class NodeAgentRunner {
         const restoredAgent = restoredChildId && restoredChildId !== input.sessionId
             ? this.deps.agents()?.get(restoredChildId)
             : null;
-        if (restoredChildId && restoredSignature === signature && restoredAgent) {
+        if (restoredChildId && restoredSignature === signature
+            && (restoredAgent || typeof subagents.sendMessage === 'function')) {
             this.nodeChildren.set(key, { childId: restoredChildId, signature });
             this.childIds.add(restoredChildId);
             return { childId: restoredChildId, created: false, childSignature: signature };
@@ -658,7 +684,7 @@ export class NodeAgentRunner {
         // 建立子代理并提交首条任务，不再在返回后重复安装——避免二次「工具已更新」。
         const label = node.data.label || `visual-workflow:${input.flowId}:${node.id}`;
         const prompt = input.blocks.length > 0 ? input.blocks : [{ type: 'text', text: fallbackPrompt(node) }];
-        const started = await this.deps.modelSelection.withPending(modelSelection, () => this.deps.promptSetup.withPending(promptState, async () => {
+        const create = () => this.deps.modelSelection.withPending(modelSelection, () => this.deps.promptSetup.withPending(promptState, async () => {
             // 0.2.1+：统一激活入口。request 已不接受 toolFilter/persona；工具白名单由 host
             // 在 agent/created 窗口内自行 restrict（child-tool-filter），故此处不再传递。
             if (typeof subagents.startActivation === 'function') {
@@ -694,6 +720,10 @@ export class NodeAgentRunner {
             }
             throw new Error('subagents 服务不支持创建可延续子代理（缺少 startActivation/startContinuable）');
         }));
+        const started = this.deps.toolFilter
+            ? await this.deps.toolFilter.withPending(tools, create)
+            : await create();
+        this.deps.toolFilter?.remember(started.childId, tools);
         const previous = this.nodeChildren.get(key)
             ?? (restoredAgent && restoredChildId ? { childId: restoredChildId, signature: restoredSignature } : undefined);
         const replacedChildId = previous && previous.childId !== started.childId ? previous.childId : undefined;

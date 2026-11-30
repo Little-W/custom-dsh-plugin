@@ -3,6 +3,7 @@
 // 编排运行时启动层（RuntimeLaunch extends RuntimeBase）：startRun（模式一/二
 // 全新启动）与 resumeRun（paused/interrupted 断点续跑）。方法体逐字移动。
 import { randomUUID } from 'node:crypto';
+import { restoreChildBindings } from './checkpoint.js';
 import { buildResumedSnapshot, findResumableRun, rollbackFromNode } from './resume.js';
 import { createRunSnapshot, setNodeStatus, statusText } from './snapshot.js';
 import { effectiveOrgMeta, freezeOrgMeta, metaOfDocument } from '../graph/index.js';
@@ -97,8 +98,7 @@ export class RuntimeLaunch extends RuntimeBase {
         // 为什么在 startRun 冻结而非每次读取：运行期预算须可审计、可还原；此后改模板/实例
         // 的 meta 不影响本次运行（续跑继承旧冻结值，见 resume.ts 的 buildResumedSnapshot）。
         freezeOrgMeta(snapshot, effectiveOrgMeta(metaOfDocument(flow)));
-        // 模式二：用户问题注入输入节点产出（无需连线即作为初始上下文；
-        // 右出 ctx 连线经 buildNodeBlocks 的 start 源分支显式传递给下游）
+        // 模式二：用户问题记为输入节点产出，通过资料连线传递给下游。
         const question = typeof input.question === 'string' ? input.question.trim() : '';
         if (mode === 'mode2' && question) {
             const inputNode = flow.nodes.find((n) => n.kind === 'start');
@@ -146,6 +146,8 @@ export class RuntimeLaunch extends RuntimeBase {
             systemLanguage: snapshot.systemLanguage,
         });
         try {
+            // Persist before waking the root: a crash must not orphan a run.
+            await this.persistCheckpoint(entry);
             this.deps.agents.followupRoot(root, {
                 id: this.deps.uuid?.() ?? randomUUID(),
                 role: 'user',
@@ -162,6 +164,35 @@ export class RuntimeLaunch extends RuntimeBase {
         return { runId, sessionId: runSessionId };
     }
     // ---- 断点续跑（resumeRun） --------------------------------------------------
+    /** Resume scheduling after interrupting only the parent conversation. The
+     * workflow and workers may still be alive; do not create a second run. */
+    async continueActiveRun(input) {
+        const entry = this.runningEntryOf(input.sessionId, input.flowId);
+        if (!entry) return null;
+        if (this.launching.has(input.flowId)) throw new WfError('工作流正在恢复，请稍后重试', 'WF_LOCKED');
+        this.launching.add(input.flowId);
+        try {
+            const root = this.deps.agents.getRootAgent(input.sessionId) ?? await this.deps.agents.ensureRootAgent?.(input.sessionId);
+            if (!root) throw new WfError('父代理尚未恢复', 'WF_ROOT_INACTIVE');
+            if (root.status === 'running') throw new WfError('父代理当前正在忙碌', 'WF_ROOT_BUSY');
+            const flow = await this.currentResolvedFlow(entry);
+            await this.bindParentConfig(flow, root, input.sessionId);
+            restoreChildBindings(this, entry);
+            entry.lastActiveAt = this.now();
+            const executor = await this.prepareParentExecutor(flow, entry);
+            await this.persistCheckpoint(entry);
+            if (entry.snapshot.status !== 'running') throw new WfError('恢复过程中运行已停止', 'WF_CANCELLED');
+            const directive = buildParentRunPrompt({ flow, mode: entry.snapshot.mode, executor,
+                systemLanguage: entry.snapshot.systemLanguage }) + '\n\n' + buildCheckpointResumePrompt({
+                runId: entry.snapshot.id, resumedFromRunId: entry.snapshot.resumedFromRunId ?? entry.snapshot.id,
+                resumeFromNodeId: entry.snapshot.resumeFromNodeId, mode: entry.snapshot.mode,
+                systemLanguage: entry.snapshot.systemLanguage });
+            this.deps.agents.followupRoot(root, { id: this.deps.uuid?.() ?? randomUUID(), role: 'user',
+                content: [{ type: 'text', text: directive }],
+                source: { kind: 'visual-workflow-resume', form: 'notice', summary: checkpointResumeSummaryOf(entry.snapshot.systemLanguage) } });
+            return { runId: entry.snapshot.id, sessionId: input.sessionId, continued: true };
+        } finally { this.launching.delete(input.flowId); }
+    }
     /**
      * 断点续跑：从 paused/interrupted/stopped 的旧 run 创建新 run（resumedFromRunId 继承链）。
      * 已 ok/react-capped 节点继承状态与完整产出（resumed 标记，不重跑），其余节点
@@ -260,17 +291,26 @@ export class RuntimeLaunch extends RuntimeBase {
             baseFlow: flow,
             lastSyncedFlow: flow,
             inflight: new Set(),
-            attempts: new Map(),
-            loopCounters: new Map(),
+            attempts: new Map(snapshot.runtime?.attempts ?? snapshot.nodes.map(node => [node.nodeId, node.attempts])),
+            loopCounters: new Map(snapshot.runtime?.loopCounters ?? []),
             dispatching: new Set(),
-            callCount: 0,
+            callCount: snapshot.runtime?.callCount ?? 0,
             lastActiveAt: this.now(),
             waiters: new Map(),
         };
         // 运行锁登记（check-then-act 竞态收口）：并发 resumeRun/startRun 可能已在本
         // 请求的 await 期间登记同一 flowId 的 run；重检 + 写入同一同步块内完成。
         this.assertResumeLockFree(flowId, sessionId);
+        // Transfer ownership before rebuilding child indexes. Releasing the old
+        // paused entry later would also delete the new run's restored indexes.
+        for (const [oldId, oldEntry] of [...this.runs]) {
+            if (oldEntry.snapshot.sessionId === sessionId && oldEntry.snapshot.flowId === flowId && oldEntry.snapshot.status === 'paused') {
+                this.rejectWaiters(oldEntry);
+                this.releaseRunMemory(oldId);
+            }
+        }
         this.runs.set(runId, entry);
+        restoreChildBindings(this, entry);
         // 断点继续指令（仅显式启动注入）：isResume 动态态注入末段（已 ok 不重跑；从
         // resumeFromNodeId 继续）。起点必须取自 buildResumedSnapshot 计算出的新快照
         // （resume.ts 已推断：暂停断点用 prev.resumeFromNodeId，interrupted 中断无暂停点时
@@ -281,15 +321,24 @@ export class RuntimeLaunch extends RuntimeBase {
         // 继承态直接返回 null（不重跑）→ buildParentRunPrompt 按「父单元已完成」以
         // orchestrator 变体组装（剩余运行只有编排/收尾，无自执行任务内容）。
         // 执行单元登记（父代理节点 running）是运行事实初始化，静默接续同样必须执行。
-        await this.prepareParentExecutor(flow, entry);
+        const executor = await this.prepareParentExecutor(flow, entry);
+        try {
+            await this.persistCheckpoint(entry);
+        } catch (error) {
+            this.releaseRunMemory(runId);
+            throw new WfError(`恢复状态保存失败，未启动调度：${messageOf(error)}`, 'WF_CHECKPOINT_FAILED');
+        }
         if (silent) {
             // 静默接续：只接管运行事实与锁；不向会话注入编排指令，父代理在自身回合内继续调度
             this.log().info(`[visual-workflow] 断点静默接续：run=${runId}（resumedFrom=${prev.id}）session=${sessionId} flow=${flowId}`);
         }
         else {
-            // 显式「继续/恢复运行」只注入检查点恢复指令，不再重复首次运行的完整编排提示词：
-            // 工作流目标/上游契约/任务块已经存在于父代理会话历史中，重复注入会稀释上下文。
-            const directive = buildCheckpointResumePrompt({
+            // Chat history may have been compacted or superseded by a chat
+            // with the parent. Rebuild its role and actual assignment facts.
+            const directive = buildParentRunPrompt({ flow, mode: prev.mode, executor,
+                resume: { resumedFromRunId: prev.id, resumeFromNodeId: snapshot.resumeFromNodeId },
+                systemLanguage: snapshot.systemLanguage,
+            }) + '\n\n' + buildCheckpointResumePrompt({
                 runId,
                 resumedFromRunId: prev.id,
                 resumeFromNodeId: snapshot.resumeFromNodeId,
@@ -302,7 +351,12 @@ export class RuntimeLaunch extends RuntimeBase {
                     role: 'user',
                     content: [{ type: 'text', text: directive }],
                     // Native notices retain model context and audit history without impersonating human input.
-                    source: { kind: 'visual-workflow-resume', form: 'notice', summary: checkpointResumeSummaryOf(snapshot.systemLanguage) },
+                    source: { kind: 'visual-workflow-resume', form: 'notice', summary: checkpointResumeSummaryOf(snapshot.systemLanguage),
+                        ...(typeof input.continuationFailure?.message === 'string' ? { failure: {
+                            message: input.continuationFailure.message,
+                            ...(typeof input.continuationFailure.code === 'string' ? { code: input.continuationFailure.code } : {}),
+                        } } : {}),
+                    },
                 });
             }
             catch (error) {
@@ -311,23 +365,6 @@ export class RuntimeLaunch extends RuntimeBase {
             }
         }
         await this.persistWarn(entry);
-        // 释放同工作流的旧 paused 内存条目（磁盘历史保留；锁随新 run 接管）。
-        // 为什么走 releaseRunMemory 而不是裸 this.runs.delete：终态/接管收尾只允许一个入口
-        // ——它同时退役该 run 的 childIndex/childByNode 归属；否则旧 child 会因
-        // sessionId/flowId 与新 run 相同而继续通过协作越权校验（投递到已废弃的子代理会话）。
-        for (const [oldId, oldEntry] of [...this.runs]) {
-            const old = oldEntry.snapshot;
-            if (oldId !== runId && old.sessionId === sessionId && old.flowId === flowId && old.status === 'paused') {
-                try {
-                    oldEntry.controller.abort('resumed');
-                }
-                catch {
-                    // 忽略清理期错误
-                }
-                this.rejectWaiters(oldEntry);
-                this.releaseRunMemory(oldId);
-            }
-        }
         return {
             runId,
             resumedFromRunId: prev.id,

@@ -1,5 +1,9 @@
 import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);
-import { createOpenAIWebSearchRequest, openAIWebSearchError, parseOpenAIWebSearchResponse, extractOpenAIWebSearchResult } from './openai-web-search.js';
+import { createOpenAIWebSearchRequest, openAIWebSearchError, parseOpenAIWebSearchResponse, extractOpenAIWebSearchResult, readOpenAIWebSearchBody } from './openai-web-search.js';
+import { OPENCODE_APP, openCodeRequestHeaders } from './provider-runtime.js';
+import { createNativeSessionStore, dshSystemInstructions, dshExecutionBoundary, dshGenerationOptions } from './native-request.js';
+import { createNativeSessionClient } from './native-session-client.js';
+import { usesNativeFreeSession } from './native-session-history.js';
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -434881,7 +434885,7 @@ var nodes6 = [
   node29,
   node6
 ];
-var graph2 = layer_node_exports.group(nodes6);
+var graph2 = layer_node_exports.group([...nodes6, exports_model_request.node]);
 var vanillaReplacements = [
   node79.replace(configured10({ project: false, global: false })),
   node52.replace(configured6({ project: false, global: false }))
@@ -446687,7 +446691,7 @@ async function createProviderHost(root9, directory, options11 = {}) {
   await mkdir6(root9, { recursive: true, mode: 448 });
   let catalog;
   const runtime7 = ManagedRuntime_exports.make(createEmbeddedRoutes2({
-    app: { name: "agent-studio", version: "0.1.0" },
+    app: OPENCODE_APP,
     database: { path: path99.join(root9, "providers.db") },
     config: { directory: root9, project: false, claude: false },
     fs: { filewatcher: false, fff: false },
@@ -446719,6 +446723,42 @@ async function createProviderHost(root9, directory, options11 = {}) {
     return handler2(new Request(url3, request21));
   };
   const api = exports_client3.make({ baseUrl: "http://opencode.local", fetch: fetchNative });
+  const nativeSession = createNativeSessionStore(path99.join(root9, "dsh-native-sessions.json"), () => SessionID.create());
+  const nativeEngine = createNativeSessionClient({ root: root9, directory, createID: () => SessionID.create() });
+  const prepareRequest = async (options, selected, messages) => {
+    await ready(options.signal);
+    const sessionID = await nativeSession(options.sessionId);
+    options.signal?.throwIfAborted();
+    const session = await api.session.create({
+      id: sessionID, location: { directory }, title: "DSH model transport",
+      permissions: [{ action: "*", resource: "*", effect: "deny" }]
+    }, { signal: options.signal });
+    const tools = (options.tools ?? []).map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.parameters }));
+    return runtime7.runPromise(Effect_exports.gen(function* () {
+      const agents = yield* Service74;
+      const agent = yield* agents.select();
+      const requests = yield* exports_model_request.Service;
+      const nativeSystem = SystemPart.make(exports_system_prompt2.make(tools.map(tool => tool.name)));
+      const dshSystem = SystemPart.make(`${dshExecutionBoundary(tools)}\n\n${dshSystemInstructions(options)}`);
+      const prepared = yield* requests.primary({
+        session,
+        agent: agent.id,
+        model: selected,
+        tools: { definitions: tools, execute: () => Effect_exports.die(new Error("DSH owns tool execution")) },
+        system: [nativeSystem, dshSystem],
+        messages
+      });
+      // Native model hooks may optimize their own tools. DSH's advertised contract
+      // must remain executable by the DSH runner, including glob/grep and apply_patch.
+      const request = LLMRequest.update(prepared.request, {
+        system: [nativeSystem, ...prepared.request.system.slice(1).filter(part => part.text !== dshSystem.text), dshSystem],
+        tools: tools.map(tool => ToolDefinition.make(tool)),
+        generation: new GenerationOptions({ ...prepared.request.generation, ...dshGenerationOptions(options, selected) }),
+        http: new HttpOptions({ ...prepared.request.http, headers: openCodeRequestHeaders(sessionID, { ...prepared.request.http?.headers, ...attributionHeaders() }) })
+      });
+      return { request, options: prepared.options };
+    }).pipe(Effect_exports.provide(exports_location_service_map.Service.get(location3))), { signal: options.signal });
+  };
   const resolve20 = async (providerID12, modelID2, variant2, signal) => {
     await ready(signal);
     return runtime7.runPromise(
@@ -446804,17 +446844,18 @@ async function createProviderHost(root9, directory, options11 = {}) {
       throw new Error("\u5F53\u524D OpenAI OAuth \u8FDE\u63A5\u672A\u6388\u6743\u76F4\u63A5\u4F7F\u7528 OpenAI Responses \u641C\u7D22\u3002\u8BF7\u91CD\u65B0\u8FDE\u63A5 ChatGPT \u8D26\u53F7\u5E76\u5141\u8BB8\u76F4\u63A5\u4EE4\u724C\u5171\u4EAB\u3002");
     }
     const models2 = await api.model.list({ location: { directory } });
-    const openAIModels = models2.data.filter((model61) => model61.providerID === "openai" && model61.status !== "deprecated" && model61.capabilities.tools);
+    const openAIModels = models2.data.filter((model61) => model61.providerID === "openai" && model61.enabled !== false && model61.status !== "deprecated" && model61.capabilities?.tools);
     const model60 = openAIModels.find((item) => item.id === "gpt-6-luna") ?? openAIModels[0];
     if (!model60) throw new Error("OpenAI OAuth \u5DF2\u8FDE\u63A5\uFF0C\u4F46\u6CA1\u6709\u53EF\u7528\u4E8E\u7F51\u9875\u641C\u7D22\u7684 OpenAI \u6A21\u578B\u3002");
+    const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(45e3)]) : AbortSignal.timeout(45e3);
     const request3 = createOpenAIWebSearchRequest({
       accessToken: auth12.access,
       model: model60.id,
       query: query8,
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(45e3)]) : AbortSignal.timeout(45e3)
+      signal: requestSignal
     });
     const response3 = await globalThis.fetch(request3.url, request3.init);
-    const responseText = await response3.text();
+    const responseText = await readOpenAIWebSearchBody(response3, { signal: requestSignal });
     let payload = {};
     try {
       payload = response3.ok ? parseOpenAIWebSearchResponse(responseText) : responseText ? JSON.parse(responseText) : {};
@@ -446844,7 +446885,8 @@ async function createProviderHost(root9, directory, options11 = {}) {
       known.add(key5);
     }
   }));
-  return { runtime: runtime7, api, fetch: fetchNative, resolve: resolve20, configure: configure40, providerConfiguration, configuredModelLimits, templates, refresh: refresh6, credentials, importCredentials, openAIDirectConfigured, openAIWebSearch, directory, close: async () => {
+  return { runtime: runtime7, api, fetch: fetchNative, resolve: resolve20, prepareRequest, nativeEngine, configure: configure40, providerConfiguration, configuredModelLimits, templates, refresh: refresh6, credentials, importCredentials, openAIDirectConfigured, openAIWebSearch, directory, close: async () => {
+    await nativeEngine.close();
     await configurationWrites;
     await runtime7.dispose();
   } };
@@ -447130,12 +447172,22 @@ var OpenCodeDshAdapter = class extends LlmAdapter {
     const info6 = await this.resolveModel(provider37, model60, signal);
     const { record: record6 } = this.route(provider37);
     const host2 = await this.core.host();
-    const snapshots2 = new Map(await Promise.all([void 0, ...info6.reasoning?.efforts.map((e7) => e7.id) ?? []].map(async (effort) => [effort, await host2.resolve(record6.nativeProviderId, model60, effort, signal)])));
+    const snapshots2 = new Map(await Promise.all([void 0, ...info6.reasoning?.efforts.map((e7) => e7.id) ?? []].map(async (effort) => {
+      try {
+        return [effort, { value: await host2.resolve(record6.nativeProviderId, model60, effort, signal) }];
+      } catch (error) {
+        // A stale/unavailable optional variant must not disable a valid default.
+        // Preserve the original failure if that variant is actually selected.
+        if (effort === void 0 || signal?.aborted) throw error;
+        return [effort, { error }];
+      }
+    })));
     signal?.throwIfAborted();
     return { model: info6, stream: (options11) => this.streamResolved(options11, record6, async (effort) => {
-      const resolved = snapshots2.get(effort);
-      if (!resolved) throw new LlmError(`\u4E0D\u652F\u6301\u7684\u601D\u8003\u7B49\u7EA7\uFF1A${effort}`, "INVALID_REASONING_EFFORT");
-      return resolved;
+      const snapshot = snapshots2.get(effort);
+      if (!snapshot) throw new LlmError(`\u4E0D\u652F\u6301\u7684\u601D\u8003\u7B49\u7EA7\uFF1A${effort}`, "INVALID_REASONING_EFFORT");
+      if ('error' in snapshot) throw snapshot.error;
+      return snapshot.value;
     }) };
   }
   async *stream(options11) {
@@ -447145,16 +447197,6 @@ var OpenCodeDshAdapter = class extends LlmAdapter {
     options11.signal?.throwIfAborted();
     const selected = await resolve20(options11.reasoningEffort);
     const messages7 = await toOpenCodeMessages(options11.messages, this.images(), options11.signal, { provider: options11.provider, model: options11.model });
-    const sessionId = options11.sessionId ?? "dsh-global";
-    const request21 = {
-      model: selected.model,
-      http: { headers: { ...attributionHeaders(), "x-opencode-client": "agent-studio-dsh", "x-opencode-session-id": sessionId, "x-opencode-session": sessionId, "x-session-affinity": sessionId, "X-Session-Id": sessionId } },
-      promptCacheKey: sessionId,
-      system: [options11.system, ...options11.messages.filter((m5) => m5.role === "system").map((m5) => m5.content.filter((b7) => b7.type === "text").map((b7) => b7.text).join("\n"))].filter(Boolean).join("\n\n"),
-      messages: messages7,
-      tools: (options11.tools ?? []).map((t2) => ({ name: t2.name, description: t2.description, inputSchema: t2.parameters })),
-      generation: { ...selected.capabilities.temperature && options11.temperature !== void 0 ? { temperature: options11.temperature } : {}, ...options11.maxTokens ? { maxTokens: selected.limit.output > 0 ? Math.min(options11.maxTokens, selected.limit.output) : options11.maxTokens } : {}, ...options11.stop?.length ? { stop: options11.stop } : {} }
-    };
     const parts3 = /* @__PURE__ */ new Map();
     const indices = /* @__PURE__ */ new Map();
     const open9 = /* @__PURE__ */ new Set();
@@ -447166,8 +447208,15 @@ var OpenCodeDshAdapter = class extends LlmAdapter {
     };
     let finished5 = false;
     try {
-      for await (const event3 of this.ai.stream(request21, { signal: options11.signal })) {
-        if (event3.type === "provider-error") throw new LlmError(event3.message, providerErrorCode(event3.message, event3.classification));
+      const host = await this.core.host();
+      if (usesNativeFreeSession(selected)) {
+        yield* host.nativeEngine.stream(options11, selected, messages7);
+        return;
+      }
+      const prepared = await host.prepareRequest(options11, selected, messages7);
+      const request21 = prepared.request;
+      for await (const event3 of this.ai.stream(request21, { ...prepared.options, signal: options11.signal })) {
+        if (event3.type === "provider-error") throw openCodeFailure(event3);
         if (/^(text|reasoning)-(start|delta|end)$/.test(event3.type) && "id" in event3) {
           const type3 = event3.type.startsWith("reasoning") ? "reasoning" : "text";
           const index6 = indexFor(`${type3}:${event3.id}`);
@@ -447236,8 +447285,11 @@ var OpenCodeDshAdapter = class extends LlmAdapter {
 function openCodeFailure(error62) {
   if (error62 instanceof LlmError) return error62;
   const reason = error62 !== null && typeof error62 === "object" && "reason" in error62 ? error62.reason : void 0;
-  const code3 = reason?.classification === "context-overflow" ? CONTEXT_WINDOW_EXCEEDED_CODE : reason?._tag === "QuotaExceeded" ? QUOTA_EXCEEDED_CODE : reason?._tag === "Authentication" ? INVALID_CREDENTIAL_CODE : reason?._tag === "RateLimit" ? "RATE_LIMIT" : providerErrorCode(error62, reason?.classification ?? (reason?._tag === "Network" ? "network" : undefined));
-  return new LlmError(reason?.message || (error62 instanceof Error ? error62.message : String(error62)), code3, { cause: error62, ...reason?.http?.status ? { status: reason.http.status } : {}, ...reason?.retryAfterMs ? { providerRetryAfterMs: reason.retryAfterMs } : {} });
+  const classification = reason?.classification ?? error62?.classification;
+  const code3 = classification === "context-overflow" ? CONTEXT_WINDOW_EXCEEDED_CODE : reason?._tag === "QuotaExceeded" ? QUOTA_EXCEEDED_CODE : reason?._tag === "Authentication" ? INVALID_CREDENTIAL_CODE : reason?._tag === "RateLimit" ? "RATE_LIMIT" : providerErrorCode(error62, classification ?? (reason?._tag === "Network" ? "network" : undefined));
+  const status = reason?.http?.status ?? error62?.http?.status ?? error62?.status;
+  const retryAfterMs = reason?.retryAfterMs ?? error62?.retryAfterMs;
+  return new LlmError(reason?.message || (typeof error62?.message === "string" ? error62.message : String(error62)), code3, { cause: error62, ...Number.isInteger(status) ? { status } : {}, ...Number.isFinite(retryAfterMs) && retryAfterMs >= 0 ? { providerRetryAfterMs: retryAfterMs } : {} });
 }
 async function toOpenCodeMessages(messages7, images, signal, target2) {
   const names = /* @__PURE__ */ new Map();

@@ -2,6 +2,7 @@ import { type ResumeInput, type ResumeResult } from './resume.js';
 import type { StartRunOptions, StartRunResult } from './run-entry.js';
 import { RuntimeBase } from './runtime-base.js';
 export declare class RuntimeLaunch extends RuntimeBase {
+    continueActiveRun(input: { sessionId: string; flowId: string }): Promise<{ runId: string; sessionId: string; continued: boolean } | null>;
     /**
      * 启动预留表（flowId → 启动在途）。
      * 为什么需要：运行锁的「开头护栏」与「登记前重检」之间跨越多个 await（读文档/完整性

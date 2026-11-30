@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
+import { SessionContinuation } from './index.js';
 
 // DSH_TEST_RUNTIME points to the Desktop checkout (or packaged app.asar).
 const enabled = !!process.env.DSH_TEST_RUNTIME;
@@ -101,4 +102,85 @@ test('SIGKILL immediately after queue acknowledgement survives a fresh process',
   assert.deepEqual(agent.inbox.nextTurn, [reply.queued]);
   assert.equal(agent.status, 'idle');
   assert.equal(requests.length, 0);
+});
+
+test('continuing after a real provider failure retains its message through restart', { skip: !enabled, timeout: 15000 }, async t => {
+  const f = await fixture(t);
+  const first = await f.mount();
+  const { agent } = await first.ctx.agents.create({ sessionId: 'failure-resume', meta: { cwd: f.root }, agentOptions: { provider: 'queue-test', model: 'test' } });
+  first.failNext(new Error('provider connection failed'));
+  agent.followup(runtime.message('initial task'));
+  await agent.whenIdle();
+  const failed = agent.session.snapshotEvents().findLast(event => event.type === 'turn/end');
+  assert.equal(failed.data.reason.kind, 'error');
+  assert.match(failed.data.reason.error.message, /provider connection failed/);
+  first.complete();
+  const service = new SessionContinuation({
+    deleted: () => false, host: () => undefined, agent: id => first.ctx.agents.get(id),
+    read: async () => ({ header: agent.session.header, events: agent.session.snapshotEvents() }),
+    resolve: async () => agent, children: async () => [],
+  });
+  const state = await service.state(agent.id);
+  await service.resume(agent.id, state.checkpoint);
+  await agent.whenIdle();
+  const continuation = agent.session.snapshotEvents().findLast(event => event.type === 'user/message' && event.data.source?.kind === 'studio-continuation');
+  assert.equal(continuation.data.source.failure.message, failed.data.reason.error.message);
+  await first.ctx.sessions.flush(agent.session);
+  await first.ctx.fiber.dispose();
+  const second = await f.mount();
+  const restored = await second.ctx.agents.resume({ resumeSessionId: agent.id });
+  const events = restored.agent.session.snapshotEvents();
+  assert.ok(events.some(event => event.type === 'turn/end' && event.data.reason.kind === 'error' && event.data.reason.error.message === failed.data.reason.error.message));
+  assert.ok(events.some(event => event.type === 'user/message' && event.data.source?.failure?.message === failed.data.reason.error.message));
+});
+
+test('ordinary conversation continuation resumes the parent and original child after restart', { skip: !enabled, timeout: 15000 }, async t => {
+  const f = await fixture(t);
+  const first = await f.mount();
+  await runtime.mountSubagents(first.ctx);
+  const { agent: parent } = await first.ctx.agents.create({ sessionId: 'child-recovery-parent', meta: { cwd: f.root }, agentOptions: { provider: 'queue-test', model: 'test' } });
+  parent.followup(runtime.message('coordinate work'));
+  await runtime.until(() => first.requests.length === 1);
+  const activation = await first.ctx.subagents.startActivation({ provider: 'spawn', label: 'worker', request: { parent, prompt: [{ type: 'text', text: 'original assignment' }] }, signal: new AbortController().signal, delivery: 'parent' });
+  await runtime.until(() => first.requests.length === 2);
+  const child = first.ctx.agents.get(activation.childId);
+  assert.ok(child);
+  child.cancel({ kind: 'parent' }, { keepInbox: true });
+  parent.cancel({ kind: 'user' }, { keepInbox: true });
+  await Promise.all([parent.whenIdle(), activation.result]);
+  await runtime.until(() => !first.ctx.agents.get(activation.childId));
+  await first.ctx.sessions.flush(parent.session);
+  await first.ctx.fiber.dispose();
+  const second = await f.mount();
+  await runtime.mountSubagents(second.ctx);
+  const resumedParent = (await second.ctx.agents.resume({ resumeSessionId: parent.id })).agent;
+  second.complete();
+  const services = {
+    deleted: () => false,
+    host: () => undefined,
+    agent: id => second.ctx.agents.get(id),
+    resolve: async id => {
+      const live = second.ctx.agents.get(id);
+      return live ?? (await second.ctx.agents.resume({ resumeSessionId: id })).agent;
+    },
+    children: id => second.ctx.subagents.listChildren(id),
+    async read(id) {
+      const live = second.ctx.agents.get(id);
+      if (live) return { header: live.session.header, events: live.session.snapshotEvents() };
+      const handle = await second.ctx.sessionPersistence.open(id, 'read');
+      try { return { header: handle.header, events: (await handle.read()).events }; } finally { await handle.close(); }
+    },
+    continueChild: (id, owner, message) => second.ctx.subagents.prompt({ requestId: message.id, childSessionId: id, parentSessionId: owner, mode: 'continuable', delivery: 'steer', content: message.content }, new AbortController().signal),
+  };
+  const continuation = new SessionContinuation(services);
+  const state = await continuation.state(resumedParent.id);
+  assert.equal(state.resumable, true);
+  assert.equal(state.workflow, undefined);
+  await continuation.resume(resumedParent.id, state.checkpoint);
+  await runtime.until(() => second.requests.length >= 1);
+  const restored = await services.read(activation.childId);
+  assert.ok(restored.events.some(event => event.type === 'user/message' && event.data.content.some(part => part.text === 'original assignment')));
+  assert.ok(restored.events.some(event => event.type === 'user/message' && event.data.content.some(part => part.text?.includes('继续当前尚未完成的任务'))));
+  await resumedParent.whenIdle();
+  assert.ok(resumedParent.session.snapshotEvents().some(event => event.type === 'user/message' && event.data.source?.kind === 'studio-continuation'));
 });

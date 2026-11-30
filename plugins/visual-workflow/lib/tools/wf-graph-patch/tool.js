@@ -149,6 +149,7 @@ function newTemplateDoc(id, spec) {
         mode: spec.mode ?? 'mode1',
         name: spec.name,
         description: spec.description ?? '',
+        meta: { dataPortsVersion: 1 },
         nodes: [],
         lines: [],
         revision: 0,
@@ -535,7 +536,7 @@ export function registerWfGraphPatch(ctx, host) {
                 required: false,
                 description: 'Patch operations. '
                     + 'Read rules.patchContract from wf_org_catalog (omit ids) before calling: it lists valid fields for each node kind and the exact semantics of content, retryLimit and reactLimit. '
-                    + 'Node data map: agent/parent={label,systemPrompt,roleAssetId,presetId,provider,model,reasoning,retryLimit,reactLimit,loopLimit,inputSchema,outputSchema,groupId,promptFilePath,systemPromptSource,injectSystemPrompt,injectToolSections}; task/step={label,content}; group={label,collabPrompt,memberIds,dynamic,maxMembers,memberRolePrompt,size}; database={label,description,dbType,dbKind,localPath|conn,vectorSource,vectorOptions}; stage={label}; proxy uses top-level proxySourceId and optional data.label/autoLayoutReference; subgraph={label,description,sourceTemplateId,graph:{nodes,lines}}. '
+                    + 'Node data map: agent/parent={label,systemPrompt,roleAssetId,presetId,provider,model,reasoning,retryLimit,reactLimit,loopLimit,inputSchema,outputSchema,groupId,promptFilePath,systemPromptSource,injectSystemPrompt,injectToolSections}; task/step/resource={label,content}; resource.content contains document paths or reference text; group={label,collabPrompt,memberIds,dynamic,maxMembers,memberRolePrompt,size}; database={label,description,dbType,dbKind,localPath|conn,vectorSource,vectorOptions}; stage={label}; proxy uses top-level proxySourceId and optional data.label/autoLayoutReference; subgraph={label,description,sourceTemplateId,graph:{nodes,lines}}. '
                     + 'Role reuse: set data.roleAssetId to a role id from wf_org_catalog (role-*, flow-*#<node id>, or instance#<node id>); '
                     + 'the recalled systemPrompt / presetId / provider / model / reasoning / inputSchema / outputSchema are filled in, '
                     + 'explicit data fields override them, and the reference itself is never persisted. '

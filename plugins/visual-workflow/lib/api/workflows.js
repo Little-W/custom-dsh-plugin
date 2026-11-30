@@ -4,6 +4,7 @@
 // 编排基线的双向同步）与服务启停/状态（含运行时字段合并的完整 ServiceState 返回）。
 import { resolveWorkspacePath } from '../workspace-path.js';
 import { resolveNewSessionCwd } from '../sessions/session-provider.js';
+import { instanceDirectory, switchInstanceDirectory } from '../sessions/instance-workspace.js';
 import { httpError } from './http.js';
 import { ERR_REVISION_CONFLICT } from '../shared/protocol.js';
 import { presentationOf, VisualWorkflowApiBase } from './boundary.js';
@@ -39,6 +40,42 @@ export class WorkflowEndpoints extends VisualWorkflowApiBase {
                 }];
         });
     }
+    /** Instance/session identity is authoritative; template workspacePath is not runtime state. */
+    async getInstanceWorkspace(args) {
+        const sessionId = String(args?.sessionId ?? '').trim();
+        const id = String(args?.id ?? '').trim();
+        const kind = args?.kind;
+        if (!sessionId || !id || !['workflow', 'service'].includes(kind))
+            throw httpError(400, 'requires instance kind, sessionId and id');
+        const instance = kind === 'service'
+            ? await this.host.store.getService(sessionId, id)
+            : await this.host.store.getWorkflow(sessionId, id);
+        if (!instance || instance.sessionId !== sessionId)
+            throw httpError(404, presentationOf(this.host, '工作流实例不存在', 'Workflow instance not found'));
+        const cwd = await instanceDirectory(this.ctx, this.host, sessionId);
+        const listed = this.host.workspaceRegistry?.list?.();
+        const workspaces = Array.isArray(listed) ? listed : [];
+        const member = workspaces.find(item => Array.isArray(item.sessionIds) && item.sessionIds.includes(sessionId));
+        const workspace = member;
+        return {
+            sessionId,
+            canSwitch: typeof this.ctx.get('workingDirectory')?.set === 'function' && typeof this.ctx.get('sessionController')?.resolveAgent === 'function',
+            directory: typeof cwd === 'string' && cwd.trim() ? cwd : null,
+            workspace: workspace && typeof workspace.path === 'string' ? {
+                id: workspace.id,
+                title: String(workspace.title || workspace.path),
+                directory: workspace.path,
+            } : null,
+        };
+    }
+    async setInstanceWorkspace(args) {
+        await this.getInstanceWorkspace(args); // Validate exact saved instance/session ownership first.
+        const workspaceId = String(args?.workspaceId ?? '').trim();
+        const workspace = workspaceId ? this.host.workspaceRegistry?.get?.(workspaceId) : undefined;
+        if (workspaceId && !workspace) throw httpError(404, '所选工作区已不存在，请重新选择。', 'WF_WORKSPACE_NOT_FOUND');
+        await switchInstanceDirectory(this.ctx, this.host, String(args.sessionId).trim(), workspace?.path ?? args.directory);
+        return this.getInstanceWorkspace(args);
+    }
     /**
      * 创建新主会话端点（「开启新会话」一次性动作：从模板创建实例时先新建主会话，
      * 实例绑定该新会话 id）。
@@ -54,7 +91,14 @@ export class WorkflowEndpoints extends VisualWorkflowApiBase {
         const creatorSessionId = String(args?.sessionId ?? '');
         // 工作区输入校验在此处完成（HTTP 端点是用户输入的校验责任者）；cwd 决策
         // （显式路径优先 → 否则继承创建者）归 sessions 模块的唯一实现 resolveNewSessionCwd。
-        const explicit = String(args?.workspacePath ?? '').trim();
+        const workspaceId = String(args?.workspaceId ?? '').trim();
+        const workspace = workspaceId ? this.host.workspaceRegistry?.get?.(workspaceId) : undefined;
+        if (workspaceId && !workspace) {
+            throw httpError(404, presentationOf(this.host, '所选工作区已不存在，请重新选择', 'The selected workspace no longer exists; select it again'), 'WF_WORKSPACE_NOT_FOUND');
+        }
+        // Registry identity is authoritative; never trust a stale client path
+        // when the picker supplied an id.
+        const explicit = workspace?.path ?? String(args?.workspacePath ?? '').trim();
         const checked = explicit ? await this.checkedWorkspacePath(explicit) : undefined;
         const cwd = await resolveNewSessionCwd({
             workspacePath: checked,
@@ -63,6 +107,7 @@ export class WorkflowEndpoints extends VisualWorkflowApiBase {
         });
         const sessionId = await provider.createSession({
             agentPreset: 'standard',
+            ...(workspaceId ? { workspaceId } : {}),
             ...(cwd ? { cwd } : {}),
         });
         return { sessionId };

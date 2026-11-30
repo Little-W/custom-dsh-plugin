@@ -266,6 +266,7 @@ export interface NodeAgentRunnerDeps {
  *   - 复用经相邻 Agent 通道派发本轮任务，立即返回（不阻塞父代理）。
  */
 export declare class NodeAgentRunner implements NodeRunner {
+    recoveryComposition(input: NodeStartInput): Promise<{ tools: string[]; promptState: import('./prompt-setup.js').ChildPromptState; selection?: { provider: string; model: string; reasoningEffort?: string } }>;
     private readonly deps;
     /** 子代理表：复用键 → { childId, signature }。 */
     private readonly nodeChildren;

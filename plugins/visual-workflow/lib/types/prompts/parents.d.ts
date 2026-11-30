@@ -15,6 +15,7 @@ export interface OrchestrationDirectiveParams {
             groupId: string;
             label: string;
             memberIds: string[];
+            collabPrompt?: string;
             dynamic?: boolean;
             maxMembers?: number;
             memberRolePrompt?: string;

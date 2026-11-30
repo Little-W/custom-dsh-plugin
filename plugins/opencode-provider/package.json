@@ -1,9 +1,10 @@
 {
   "name": "@agent-studio/plugin-opencode-provider",
-  "version": "0.1.15",
+  "version": "0.1.23",
   "type": "module",
   "scripts": {
-    "test:recovery": "node --test provider-failure.test.js provider-retry.integration.test.js openai-web-search.test.js"
+    "test:recovery": "node --test native-request.test.js native-service.test.js native-session.test.js provider-failure.test.js provider-retry.integration.test.js openai-web-search.test.js",
+    "test:native": "node ../../scripts/test-opencode-native-request.mjs"
   },
   "description": "连接并管理 OpenCode 提供的 AI 模型；Claude 模型也可通过工作台内置的兼容服务使用。",
   "main": "./index.js",
@@ -20,7 +21,15 @@
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
-    "README.md"
+    "README.md",
+    "provider-runtime.js",
+    "native-request.js",
+    "free-model-probe.mjs",
+    "probe-dsh-tools.mjs",
+    "native-session-client.js",
+    "native-service.js",
+    "native-session-history.js",
+    "native-session-plugin.js"
   ],
   "engines": {
     "dsh": ">=0.2.2-rc.1 <0.3.0"
@@ -38,9 +47,11 @@
     }
   },
   "dependencies": {
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.1",
     "@deepseek-ai/schemastery": "3.19.0",
     "ffi-rs": "1.3.7",
     "@silvia-odwyer/photon-node": "0.3.4"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.1"
   }
 }

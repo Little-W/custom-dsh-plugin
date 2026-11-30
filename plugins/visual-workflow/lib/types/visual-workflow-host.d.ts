@@ -42,7 +42,7 @@ export declare class VisualWorkflowHost extends Service {
     /** 全局工具开关存储（tool-switches.json；父代理工具白名单「关闭」侧，全局即时生效）。 */
     readonly toolSwitches: ToolSwitchStore;
     /** Registered DSH workspaces, read-only for the new-session workspace chooser. */
-    readonly workspaceRegistry: { list?(): unknown } | undefined;
+    readonly workspaceRegistry: { list?(): unknown; get?(id: string): { id: string; path: string } | undefined } | undefined;
     /** 新会话创建缝（「开启新会话」一次性动作：创建实例时新建主会话；API 端点使用）。 */
     readonly sessionProvider: CordisSessionProvider;
     /** 会话工作目录解析（新会话继承创建者 cwd 用；API 端点使用）。 */
@@ -134,6 +134,7 @@ export declare class VisualWorkflowHost extends Service {
      * `peekPending()` 为空且 `childPromptStates` 无该 id → 直接返回，无副作用。
      */
     private onAgentCreated;
+    checkpointSessionEvent(session: { id: string; header?: { parentSession?: string } }, event: { type: string }): void;
     /**
      * 子代理被销毁时回收其作用域装配（重建配置签名变化 / 正常运行结束）。
      * 【关键】**不删除** `childPromptStates`：可延续子代理在回合间会因官方 watchSettlement

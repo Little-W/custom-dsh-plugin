@@ -2,6 +2,8 @@
 
 本目录是视觉工作流的「知识积累」组件。修改前先读 `README.md` 与 `constants.js`。
 
+知识类型包含 workflow_skill、error_lesson、user_feedback。自动用户纠错先以 pending 保存来源，核验为 accepted 后才进入通用召回；技能晋升必须保留已核验 sourceIds。技能文件变更必须经 native-skill-io 的原生 fs/沙箱/审批路径，不能退回 Node IO 绕过拒绝。更新与删除用当前 revision/hash；已删除技能不得自动重建。
+
 ## 不变量（违反即回归）
 
 1. **技能名唯一规则**：所有生成技能必须 lower-kebab-case、以 `wf-` 开头、长度 ≤ `MAX_SKILL_NAME`。

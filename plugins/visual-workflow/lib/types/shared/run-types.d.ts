@@ -9,6 +9,10 @@ export type NodeRunStatus = 'pending' | 'running' | 'armed' | 'ok' | 'fail' | 's
  * 自旧 run 并标记来源，经 resumedFromRunId 追溯继承链（需求文档 §4.7 规则 2）。
  */
 export interface RunSnapshot {
+    /** Native journal views for recovery; not replayed into native task/message state. */
+    checkpoint?: { version: 1; capturedAt: string; conversations: ConversationCheckpoint[] };
+    /** Durable orchestration budgets; restarting does not reset execution limits. */
+    runtime?: { callCount: number; attempts: Array<[string, number]>; loopCounters: Array<[string, number]> };
     /** Review-feedback budget per main role; preserved across successful implementation turns and resume. */
     feedbackRetries?: Record<string, { count: number; sourceTurns: string[] }>;
     /** 本次运行冻结的语言；旧快照缺失时回退 Host 设置。 */
@@ -98,6 +102,7 @@ export interface RunSnapshot {
     nodes: Array<{
         /** 节点 id。 */
         nodeId: string;
+        recovery?: { previousStatus: NodeRunStatus; needsReconcile: boolean };
         /** 节点绑定的可延续子代理会话 id（断点恢复后用于接回原子代理）。 */
         childId?: string;
         /** 创建该子代理时的配置签名；配置变更时恢复路径会按原规则创建新子代理。 */
@@ -136,6 +141,18 @@ export interface RunSnapshot {
  * （需求文档 §4.7 规则 6：已 ok 节点完整输出随断点重新可用，作为下游节点的自动注入来源）。
  * 与 RunSnapshot.nodes[i] 同源，抽取为独立接口便于 resume 任务（T-027）复用。
  */
+export interface ConversationCheckpoint {
+    sessionId: string;
+    status: string;
+    eventSeq?: number;
+    diagnostic?: string;
+    todos?: Array<{ content: string; status: string }>;
+    lastTask?: string;
+    lastOutput?: string;
+    inbox?: { 'next-turn': unknown[]; 'next-step': unknown[] };
+    team?: { members: Array<{ id: string; name?: string; [key: string]: unknown }>;
+        tasks: unknown[]; messages: unknown[] };
+}
 export interface NodeOutputRecord {
     /** 节点 id。 */
     nodeId: string;

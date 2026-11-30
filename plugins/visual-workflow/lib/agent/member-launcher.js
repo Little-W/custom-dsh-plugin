@@ -108,8 +108,13 @@ export class TeamMemberLauncher {
                 throw new Error(`Team 成员「${name}」仍在创建中，请稍后重试`);
             }
             const childId = String(existing.id ?? '');
-            await teams.sendMessage(root, { target: name, content: input.blocks, signal: input.signal });
             this.applyMemberComposition(childId, selection, tools, input.iterationLimit);
+            // Native delivery can publish a cold member and immediately prepare
+            // its first step. Mount the same composition as initial creation.
+            const promptState = { systemPrompt: rolePrompt, injectSystemPrompt, injectToolSections };
+            await this.deps.promptSetup.withPending(promptState, () => this.deps.toolFilter.withPending(tools,
+                () => this.deps.modelSelection.withPending(selection,
+                    () => teams.sendMessage(root, { target: name, content: input.blocks, signal: input.signal }))));
             this.reportSignatureChange(name, signature);
             return { childId, target: name, created: false };
         }

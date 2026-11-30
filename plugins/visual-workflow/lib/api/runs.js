@@ -36,6 +36,8 @@ export class RunEndpoints extends VisualWorkflowApiBase {
             throw httpError(400, 'requires sessionId and flowId');
         const systemLanguage = systemLanguageFromLocale(args?.language);
         const language = systemLanguage ? { systemLanguage } : {};
+        const continued = await this.host.orchestrator.continueActiveRun?.({ sessionId, flowId });
+        if (continued) return continued;
         const prev = await findResumableRun(this.host.store, { sessionId, flowId });
         if (prev) {
             return this.host.orchestrator.resumeRun({ sessionId, flowId, fromRunId: prev.id, ...language });

@@ -20,7 +20,8 @@ export function resolveRoute(context, assembly) {
   }
 }
 
-export function createTemplateCatalog({ cachePath = path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'models_cache.json'), bundledPath = new URL('./prompts/openai-models.json', import.meta.url), genericPath = new URL('./prompts/generic.md', import.meta.url), aliases = {} } = {}) {
+export function createTemplateCatalog({ templateSource = 'builtin', cachePath = path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'models_cache.json'), bundledPath = new URL('./prompts/openai-models.json', import.meta.url), genericPath = new URL('./prompts/generic.md', import.meta.url), aliases = {} } = {}) {
+  if (!['builtin', 'codex'].includes(templateSource)) throw new Error(`Unsupported template source: ${templateSource}`)
   let bundled
   let generic
   let live = { key: '', models: new Map() }
@@ -48,6 +49,12 @@ export function createTemplateCatalog({ cachePath = path.join(process.env.CODEX_
     async select(route, signal) {
       signal?.throwIfAborted()
       const model = normalizeModelId(Object.hasOwn(aliases, route.model) ? aliases[route.model] : route.model)
+      if (templateSource === 'builtin') {
+        generic ??= readFile(genericPath, 'utf8')
+        const text = await generic
+        signal?.throwIfAborted()
+        return { text, source: 'builtin', model, codexTemplate: false }
+      }
       const snapshot = await snapshots()
       const cached = await local(signal)
       const openAI = cached.has(model) || snapshot.has(model) || /^(?:gpt-|o\d(?:[-.]|$)|codex(?:[-.]|$))/.test(model) || /(?:^|[:/])openai$/.test(route.provider)
@@ -62,15 +69,16 @@ export function createTemplateCatalog({ cachePath = path.join(process.env.CODEX_
 }
 
 export const Config = z.object({
-  mode: z.union(['override', 'append']).default('override'),
+  templateSource: z.union(['builtin', 'codex']).default('builtin'),
+  mode: z.union(['override', 'append']).default('append'),
   codexCachePath: z.string().default(''),
   modelAliases: z.dict(z.string()).default({}),
 })
-export const name = '模型基础提示词'
+export const name = '全局执行提示词'
 export const inject = ['systemPrompt', 'tools', 'studioPromptRenderer']
 
 export function apply(ctx, config = {}) {
-  const catalog = createTemplateCatalog({ ...(config.codexCachePath ? { cachePath: config.codexCachePath } : {}), aliases: config.modelAliases ?? {} })
+  const catalog = createTemplateCatalog({ templateSource: config.templateSource ?? 'builtin', ...(config.codexCachePath ? { cachePath: config.codexCachePath } : {}), aliases: config.modelAliases ?? {} })
   ctx.provide('studioModelPrompts', catalog)
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembly = await next()
@@ -85,7 +93,7 @@ export function apply(ctx, config = {}) {
       const persona = section.text.replaceAll('{{model}}', route.model).trim()
       if (!persona || persona === `You are a coding agent powered by the ${route.model} model.` || persona === `You are a Codex-style coding agent powered by the ${route.model} model. Work directly in the user's workspace and complete requested changes.` || persona === 'You are a helpful software engineer assistant.') replaceNames.push(section.name)
     }
-    return ctx.studioPromptRenderer.transform(assembly, { text, mode: config.mode ?? 'override', replaceNames })
+    return ctx.studioPromptRenderer.transform(assembly, { text, mode: config.mode ?? 'append', replaceNames })
   })
 }
 export default { name, inject, Config, apply }

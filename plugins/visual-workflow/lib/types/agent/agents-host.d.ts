@@ -12,6 +12,8 @@ export declare class CordisAgentHost implements AgentHost {
     ensureRootAgent(sessionId: string): Promise<RootAgentLike | null>;
     /** 按会话 id 取子代理 agent（wf_send_message 投递缝用；未激活返回 null）。 */
     getChildAgent(childId: string): RootAgentLike | null;
+    captureSessionState(sessionId: string): Promise<import('../shared/run-types.js').ConversationCheckpoint | null>;
+    liveDescendantSessionIds(sessionId: string): string[];
     followupRoot(agent: RootAgentLike, message: RootInjectedMessage): void;
     interruptRoot(sessionId: string): Promise<void>;
     /**

@@ -38,6 +38,7 @@ export interface OrgCatalogHost {
      * 实例在此缝之外就不可达（不是靠校验拦住，而是判据层没有形状）。
      */
     getActiveRunFlow(sessionId: string): Promise<WorkflowDocument | null>;
+    getActiveRunSnapshot?(sessionId: string): unknown | Promise<unknown>;
 }
 /**
  * 组装并执行一次勘察（导出供单测直接断言，无需起工具注册表）。

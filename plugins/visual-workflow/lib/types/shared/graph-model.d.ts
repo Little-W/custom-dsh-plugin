@@ -1,6 +1,6 @@
 import type { OrgMeta } from './org-meta.js';
 /** 节点种类：9 种判别的稳定字面量。 */
-export type NodeKind = 'parent' | 'agent' | 'task' | 'step' | 'database' | 'start' | 'end' | 'pause' | 'group' | 'subgraph' | 'proxy';
+export type NodeKind = 'parent' | 'agent' | 'task' | 'resource' | 'step' | 'database' | 'start' | 'end' | 'pause' | 'group' | 'subgraph' | 'proxy';
 /** 节点公共基座：所有节点的共有最小字段。 */
 export interface BaseNode {
     /** 节点稳定标识（画布内唯一；运行期以 sessionId:flowId:nodeId 复用子代理）。 */
@@ -105,6 +105,10 @@ export interface TaskNode extends BaseNode {
         content?: string;
     };
 }
+export interface ResourceNode extends BaseNode {
+    kind: 'resource';
+    data: { label: string; content?: string };
+}
 /**
  * 数据库节点：本地/服务器数据库数据源。
  * 内容绝不直接注入上下文，仅转换为检索/查询工具供代理调用。
@@ -175,13 +179,13 @@ export interface GroupNode extends BaseNode {
         /** 组内成员节点 id 列表（成员为角色节点，并行启动，规则 3）。 */
         memberIds: string[];
         /**
-         * 动态团队：允许父代理在运行期按需创建成员（官方 spawn_teammate），
-         * 不再依赖画布预置的 memberIds；数量受 maxMembers 限制。
+         * 动态团队：父代理在运行期通过 wf_graph_patch 补齐成员节点与 memberIds，
+         * 再由节点执行工具创建原生成员；数量受 maxMembers 限制。
          */
         dynamic?: boolean;
         /** 动态团队成员上限（父代理按模块数量在本上限内自行裁定并行度）。 */
         maxMembers?: number;
-        /** 动态团队成员角色模板：父代理 spawn_teammate 的 prompt 必须带上本段角色职责。 */
+        /** 动态成员的 systemPrompt 应包含本段职责；共享协作说明另由任务块自动注入。 */
         memberRolePrompt?: string;
         /** 卡片尺寸（拉伸/滚动布局用）。 */
         size?: {
@@ -265,7 +269,7 @@ export interface ProxyNode extends BaseNode {
  * 注：元参数规模统计口径的「可执行单元节点种类」是跨层常量，
  * 本文件保持纯形状，不含运行时值。
  */
-export type GraphNode = RoleNode | TaskNode | StepNode | DatabaseNode | StageNode | GroupNode | SubgraphNode | ProxyNode;
+export type GraphNode = RoleNode | TaskNode | ResourceNode | StepNode | DatabaseNode | StageNode | GroupNode | SubgraphNode | ProxyNode;
 /**
  * 连接点类型（Handle）：节点上的物理接线端，分方向属类。
  *  - 入侧：flow-in（流程入）、ctx-in（上下文入）、db-in（数据库入）

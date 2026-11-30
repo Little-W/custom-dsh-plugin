@@ -11,7 +11,10 @@ const dshHomeDefault = resolve(config, 'harness')
 const logPath = resolve(config, 'logs/harness.log')
 const helperPath = resolve(root, 'scripts/install-desktop-generations.mjs')
 const dryRun = process.argv.includes('--dry-run')
-const bundles = await Promise.all(['dsh-codex', 'visual-workflow'].map(async name => {
+const requested = process.argv.filter(arg => arg.startsWith('--bundle=')).map(arg => arg.slice('--bundle='.length))
+const bundleNames = requested.length ? requested : ['dsh-codex', 'visual-workflow']
+if (bundleNames.some(name => !/^[a-z0-9][a-z0-9-]*$/u.test(name))) throw new Error('Invalid bundle name')
+const bundles = await Promise.all(bundleNames.map(async name => {
   const directory = resolve(root, 'plugins', name)
   const manifest = JSON.parse(await readFile(resolve(directory, 'package.json'), 'utf8'))
   if (!manifest.name || !manifest.version || !manifest.dsh?.bundle?.patch) {
@@ -86,4 +89,4 @@ for (const bundle of bundles) {
     throw new Error(`Verification failed for ${bundle.name}: expected ${bundle.version}, found ${manifest.version}`)
   }
 }
-process.stdout.write('Verified both new package versions in the Desktop web profile. Restart DSH Desktop to load them into the running Harness.\n')
+process.stdout.write('Verified the selected package versions in the Desktop web profile. Restart DSH Desktop to load them into the running Harness.\n')

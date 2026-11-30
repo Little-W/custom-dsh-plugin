@@ -1,0 +1,247 @@
+[
+  {
+    "tag": "moss-preset:逆光幻彩清透赛璐璐风",
+    "zh": "逆光幻彩清透赛璐璐风",
+    "desc": "MOSS 画风预设",
+    "prompt": "anime illustration, anime_coloring, colored_lineart, delicate fine linework, crisp cel shading with subtle soft gradients, cool lavender and muted violet shadows, warm rosy skin tones, luminous near-white highlights, vivid accent colors, finely detailed hair and fabric folds, glossy multicolored anime eyes, strong directional backlighting, irregular patches of sunlight across the figure, translucent rainbow lens flare rings, small prismatic light glints, softly blurred foreground, richly layered composition",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:高反差几何彩线撞色赛璐璐风",
+    "zh": "高反差几何彩线撞色赛璐璐风",
+    "desc": "MOSS 画风预设",
+    "prompt": "anime illustration, anime_coloring, saturated, high_contrast, colored_lineart, vivid primary-color palette with dominant cobalt blue, scarlet red and electric cyan accents, crisp angular cel shading, deep navy-black shadow masses, sharp tapered ink contours interwoven with fine multicolored accent lines, ribbon-like flowing hair strands with narrow saturated highlights, luminous jewel-like eyes with intricate multicolored reflections, pale peach skin with restrained warm shadows, clean bright facial planes contrasted against densely detailed surrounding shapes, bold graphic color blocking, energetic sweeping curves and overlapping diagonals",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:淡雅细线清透赛璐璐风",
+    "zh": "淡雅细线清透赛璐璐风",
+    "desc": "MOSS 画风预设",
+    "prompt": "anime illustration, anime_coloring, colored_lineart, delicate thin grey-brown outlines, soft subdued colors with selective dark navy accents, clean flat color fills, simple hard-edged cel shadows, restrained shading with minimal gradients, warm peach skin tones, faint pink cheek blush, rounded youthful facial features, large expressive eyes with simple crisp highlights, softly grouped hair strands, economical fabric-fold lines, playful flowing silhouettes, light airy finish",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:明快清晰细线赛璐璐风",
+    "zh": "明快清晰细线赛璐璐风",
+    "desc": "MOSS 画风预设",
+    "prompt": "anime illustration, anime_coloring, clean fine linework, thin brown contours with clearly defined edges, balanced color saturation, clean opaque color fills, simple crisp cel shadows, distinct light and shadow values, warm peach skin with restrained blush, deep navy accents, clearly defined dark pupils and iris rims, small sharp eye highlights, neatly separated hair strands, economical fabric-fold lines, bright clean whites balanced by solid dark accents",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:冷调紫蓝硬边光影平涂风",
+    "zh": "冷调紫蓝硬边光影平涂风",
+    "desc": "MOSS 画风预设",
+    "prompt": "anime illustration, anime_coloring, colored_lineart, fine restrained contours tinted by local colors, clean opaque color fills, crisp cel-shaded shadow shapes with selective smooth gradients, cool periwinkle and indigo midtones, deep violet-blue background shadows, warm peach skin tones, localized pale sunlight highlights, clearly separated light and shadow planes, neatly grouped hair strands with narrow sharp highlights, economical angular fabric folds, understated facial detail, clearly defined eyes and dark pupils, subtle colored reflected light, a crisp character silhouette against a darker environment",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:高反差色相偏移锐线图形风",
+    "zh": "高反差色相偏移锐线图形风",
+    "desc": "MOSS 画风预设",
+    "prompt": "stylized anime illustration, anime_coloring, high_contrast, colored_lineart, complementary_colors, hue_shifting, expressive tapered contours combining sweeping curves and sharp pointed ends, crisp graphic cel-shadow shapes, broad uninterrupted color areas balanced by intricate focal details, deep chromatic shadows contrasted with brilliant white highlight slashes, vivid accent colors concentrated along selected edges, shadows shifting toward contrasting hues rather than neutral grey, ribbon-like hair shapes, sharply segmented glossy highlights, luminous layered irises with clearly defined dark pupils, bold overlapping silhouettes, energetic diagonal visual flow, selective fine colored edge accents",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:高反差冷蓝暗影彩线风",
+    "zh": "高反差冷蓝暗影彩线风",
+    "desc": "MOSS 画风预设",
+    "prompt": "anime illustration, anime_coloring, colored_lineart, high_contrast, precise tapered contours, deep midnight-blue shadow masses, cool turquoise side light and localized warm coral highlights, distinct local colors in the midtones, crisp cel-shadow boundaries, narrow colored reflections along selected edges, restrained highlights on glossy surfaces, clearly defined facial features, solid dark accents",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:复古新艺术流线装饰风",
+    "zh": "复古新艺术流线装饰风",
+    "desc": "MOSS 画风预设",
+    "prompt": "anime illustration, art_nouveau, colored_lineart, elegant flowing contours with varied line weight, long sinuous curves, flattened decorative color areas, peacock green and antique-gold ochre balanced by warm ivory, deep brown structural outlines, delicate repeating botanical patterns, ornamental shapes following the main silhouette, restrained facial shading, carefully spaced detail and quiet negative space",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:复古双色网点错位印刷风",
+    "zh": "复古双色网点错位印刷风",
+    "desc": "MOSS 画风预设",
+    "prompt": "anime illustration, faux_traditional_media, limited_palette, halftone, paper_texture, two-ink risograph-inspired rendering in berry red and deep teal on warm ivory paper, clean economical contours, overlapping translucent ink layers forming darker intersections, fine irregular printing dots within shaded regions, slight color-layer misregistration along selected edges, large unprinted paper areas, crisp readable silhouettes",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:清透水彩晕染留白手绘风",
+    "zh": "清透水彩晕染留白手绘风",
+    "desc": "MOSS 画风预设",
+    "prompt": "anime illustration, faux_traditional_media, watercolor_effect, paper_texture, fine pencil-like grey-brown contours, transparent peach and sage-green washes, selective deep forest-green accents, delicate pigment granulation confined to painted areas, clean reserved paper highlights, lightly pooled color along a few drying edges, clearly defined eyes and facial contours, loosely brushed scenery, selective unfinished edges opening into white paper",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:复古手绘硬边平涂动画风",
+    "zh": "复古手绘硬边平涂动画风",
+    "desc": "MOSS 画风预设",
+    "prompt": "1990s_(style), retro_artstyle, anime_coloring, hand-inked anime contours with expressive line-weight variation, rounded layered hair shapes, broad flat cel colors, decisive single-layer shadows, warm peach skin balanced by deep bottle-green and muted violet darks, selective orange highlights, simple bright eye reflections, clearly separated hair highlight shapes, hand-painted background color masses, clean well-preserved cel-animation finish",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:荧光撞色波普矢量扁平风",
+    "zh": "荧光撞色波普矢量扁平风",
+    "desc": "MOSS 画风预设",
+    "prompt": "flat_color, pop_art, saturated, vector-style anime illustration, bold thick colored outlines, electric cyan and hot pink balanced by lemon yellow and deep ultramarine, perfectly opaque geometric color fills, sharp interlocking silhouettes, oversized graphic curves, alternating thick contours and fine decorative lines, large quiet color blocks punctuated by dense graphic accents, crisp untextured edges",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:高反差木刻版画粗墨线风",
+    "zh": "高反差木刻版画粗墨线风",
+    "desc": "MOSS 画风预设",
+    "prompt": "expressive woodcut anime illustration, high_contrast, limited_palette, dense black ink masses and stark ivory negative space with sparse vermilion accents, angular gouged contours, tapered white cuts carved through dark shapes, rough directional hatching following the forms, compressed dramatic perspective, asymmetrical shadow patterns, dry broken ink edges, powerful readable silhouettes",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:立体分层剪纸拼贴风",
+    "zh": "立体分层剪纸拼贴风",
+    "desc": "MOSS 画风预设",
+    "prompt": "layered cut-paper anime illustration, faux_traditional_media, jewel-toned teal, saffron, coral and midnight blue, broad matte paper shapes, clean scissor-cut contours with slight handmade irregularities, narrow cast shadows between overlapping paper layers, shapes modeled through stacked color pieces, delicate cutout openings, rhythmic curved silhouettes, sparse embossed details, clearly separated depth layers",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:粗笔触粉彩无描线厚涂风",
+    "zh": "粗笔触粉彩无描线厚涂风",
+    "desc": "MOSS 画风预设",
+    "prompt": "faux_traditional_media, no_lineart, expressive oil-pastel anime illustration, deep cobalt and aubergine color masses with peach and acid-yellow accents, broad opaque waxy strokes, broken pigment revealing flecks of dark paper, forms defined by adjacent color planes, directional marks wrapping around the silhouette, scratched fine highlights, simplified facial details, tactile matte surfaces, selective sharp edges",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:迷幻荧光网点错位印刷风",
+    "zh": "迷幻荧光网点错位印刷风",
+    "desc": "MOSS 画风预设",
+    "prompt": "psychedelic anime illustration, faux_traditional_media, halftone, fluorescent orange and violet inks overlapping into dense burgundy on warm ivory paper, clean graphic contours, rhythmic concentric curves, alternating solid ink shapes and coarse halftone fields, selective color-layer misregistration, visible ink overlap at intersections, fine paper grain, sharply defined eyes, bold unprinted negative space",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:低饱和逆光块面赛璐璐风",
+    "zh": "低饱和逆光块面赛璐璐风",
+    "desc": "MOSS 画风预设",
+    "prompt": "bright_background, spacious off-white negative space, minimal distant scenery, narrow sunlight accents along the hair and shoulders, warm shaded facial planes, a clearly defined figure silhouette against the bright background，anime illustration, anime_coloring, limited_palette, backlighting, thin organic brown linework blending into painted shapes, broad opaque color blocks, angular cel shadows with subtle painterly edge variation, simplified planar shading, deep teal and olive-brown darks, muted turquoise midtones, warm ochre-peach skin, ivory highlights, solid dark accents with clear light-dark separation, grouped hair locks with sparse fine flyaway strands, sculpted fabric folds defined by broad geometric shadow shapes, understated facial features, clearly defined amber irises and dark pupils, restrained highlights, economical detail",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:刮刀厚涂：大胆色面",
+    "zh": "刮刀厚涂：大胆色面",
+    "desc": "MOSS 画风预设",
+    "prompt": "painterly anime illustration, impasto, broad palette-knife color planes, thick opaque paint ridges following the direction of each form, ultramarine shadows contrasted with warm apricot and cadmium-yellow highlights, angular overlapping strokes, selectively simplified contours, small precise facial details surrounded by bold broken color masses, exposed canvas between a few strokes, strong value grouping",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:铜版蚀刻：细密排线",
+    "zh": "铜版蚀刻：细密排线",
+    "desc": "MOSS 画风预设",
+    "prompt": "etched anime illustration, monochrome, crosshatching, fine dark-brown engraved lines on warm ivory paper, curved parallel hatching describing volume, tightly woven crosshatching in deep shadows, clean unprinted highlights, delicate tapered facial contours, intricate material details, varied line density rather than smooth gradients, broad quiet paper areas balancing dense engraved passages",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:彩纸马赛克：碎片色彩",
+    "zh": "彩纸马赛克：碎片色彩",
+    "desc": "MOSS 画风预设",
+    "prompt": "mosaic-inspired anime illustration, irregular flat color fragments assembled into clear flowing silhouettes, turquoise and terracotta balanced by cream and deep indigo, large polygonal pieces across facial planes, smaller rhythmic fragments around hair and clothing edges, narrow dark seams between selected pieces, matte colored surfaces, strong light-dark grouping, simplified expressive eyes, crisp tessellated geometry",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:早期数字涂绘：锐利像素笔触",
+    "zh": "早期数字涂绘：锐利像素笔触",
+    "desc": "MOSS 画风预设",
+    "prompt": "anime illustration, oekaki, thin slightly jagged digital pen contours, clean flat base colors with rough-edged shadow patches, visible economical brush marks, muted teal and warm grey balanced by vivid orange accents, sharp pixel-sized highlight strokes, loosely drawn interior details, confident expressive facial lines, broad uncluttered color areas, spontaneous early digital painting aesthetic",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:极彩锐线高反差平涂风",
+    "zh": "极彩锐线高反差平涂风",
+    "desc": "MOSS 画风预设",
+    "prompt": "expressive contemporary anime illustration, anime_coloring, saturated, high_contrast, colored_lineart, electric cyan and hot magenta colliding with scarlet and acid-yellow accents, deep violet-black shadow masses, bold cel-shaded color planes, fine multicolored interior lines, sharp ribbon-like hair highlights, intricate jewel-colored irises, energetic sweeping curves and angular silhouettes, dense decorative detail surrounding clean facial planes, selective brilliant white accents, crisp digital finish",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:细腻彩线通透微渐变风",
+    "zh": "细腻彩线通透微渐变风",
+    "desc": "MOSS 画风预设",
+    "prompt": "refined digital anime illustration, colored_lineart, anime_coloring, slender tapered contours tinted by local colors, clean cel-shadow shapes with small selective gradient transitions, subtle hue shifts along light-shadow boundaries, warm coral skin tones against cool lavender midtones, narrow saturated accents within darker forms, layered translucent-looking iris colors, finely separated hair tips, restrained glossy highlights, clearly readable silhouettes, polished detailed focal areas",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:低饱和几何明暗块面风",
+    "zh": "低饱和几何明暗块面风",
+    "desc": "MOSS 画风预设",
+    "prompt": "stylized digital anime illustration, anime_coloring, muted_colors, thin organic contours merging into local color shapes, broad opaque midtone planes, decisive angular cel shadows, deep teal and charcoal-violet darks, warm natural skin tones, restrained ivory highlights, sculpted hair groups, fabric folds described by large interlocking shadow shapes, minimal surface detail, expressive simplified facial features, strong value structure, clean matte digital rendering",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:暗调霓虹边缘光高反差风",
+    "zh": "暗调霓虹边缘光高反差风",
+    "desc": "MOSS 画风预设",
+    "prompt": "cinematic digital anime illustration, anime_coloring, high_contrast, deep indigo shadows, localized cyan side light and hot pink rim accents, natural local colors retained across the midtones, crisp shadow boundaries, narrow colored reflections on selected surfaces, sharp facial contours, clearly defined dark pupils, small bright specular highlights, dark hair broken by thin luminous color bands, layered background silhouettes, controlled light intensity, solid readable blacks",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:精致平滑渐变清透数码风",
+    "zh": "精致平滑渐变清透数码风",
+    "desc": "MOSS 画风预设",
+    "prompt": "polished digital anime illustration, delicate clean linework, smooth localized color gradients bounded by crisp cel-shadow shapes, luminous midtones with solid dark anchors, warm peach skin with subtle cool reflected light, satin-like hair shading organized into broad locks, narrow controlled highlights, layered clear irises, softly modeled cheeks with sharply defined eyes and lashes, restrained material-specific reflections, clean color separation, precise digital edges",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:高反差锐利粗线几何平涂风",
+    "zh": "高反差锐利粗线几何平涂风",
+    "desc": "MOSS 画风预设",
+    "prompt": "graphic fashion anime illustration, anime_coloring, high_contrast, expressive tapered black contours, elongated sweeping shapes interrupted by sharp angular cuts, broad clean color planes, deep black and ivory balanced by selective vivid accent colors, long ribbon-like hair silhouettes, minimal but decisive facial marks, faceted fabric shadows, thin geometric interior accents, asymmetric visual balance, crisp opaque digital fills, bold readable negative space",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:清新明快简练平涂风",
+    "zh": "清新明快简练平涂风",
+    "desc": "MOSS 画风预设",
+    "prompt": "lively slice-of-life anime illustration, anime_coloring, clean expressive linework with modest line-weight variation, natural cheerful colors, broad opaque base fills, simple single-layer cel shadows, warm peach skin, clearly defined eyes with economical highlights, rounded grouped hair shapes, a few loose expressive strands, readable clothing folds, restrained daylight accents, simplified coherent background colors, fresh uncluttered digital rendering",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:蔚蓝档案平涂风",
+    "zh": "蔚蓝档案平涂风",
+    "desc": "MOSS 画风预设",
+    "prompt": "clean modern anime character illustration, anime_coloring, delicate thin grey-violet contours, soft fresh local colors, smooth opaque base fills, simple two-step cel shading, pale cool shadows balanced by warm peach skin, restrained blush, clear luminous irises with dark pupils and small sharp reflections, neatly grouped hair strands, small clean hair highlights, economical fabric-fold shadows, selective deep navy accents, bright neutral daylight, broad uncluttered color areas",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:轻巧现代无描边色块",
+    "zh": "轻巧现代无描边色块",
+    "desc": "MOSS 画风预设",
+    "prompt": "lineless digital anime illustration, no_lineart, clean opaque color shapes, silhouettes defined by adjacent hues and values, broad curved forms with selective angular cuts, minimal interior marks reserved for facial features and essential folds, compact hard-edged shadow patches, balanced midtone colors with small vivid accents, clearly defined eyes, precise shape intersections, smooth untextured surfaces, playful economical shape design",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:潇洒松动数字速写",
+    "zh": "潇洒松动数字速写",
+    "desc": "MOSS 画风预设",
+    "prompt": "expressive digital anime sketch, sketch, confident broken pen strokes with varied pressure, selective overlapping contour lines, broad clean base-color patches, loosely placed angular shadows, precisely resolved eyes and mouth, hair and clothing edges trailing into unfinished strokes, sparse directional hatching, small saturated color accents, strong readable silhouette, deliberate contrast between finished focal details and open peripheral marks",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:细密光洁恋爱CG",
+    "zh": "细密光洁恋爱CG",
+    "desc": "MOSS 画风预设",
+    "prompt": "visual novel cg, finely rendered digital anime illustration, precise thin contours, densely layered hair strands organized into clear locks, smooth local gradients beneath crisp cast shadows, detailed luminous irises with dark upper rims, warm skin midtones and restrained blush, carefully shaded fabric gathers, narrow glossy hair reflections, subtle contact shadows at overlapping forms, distinct material finishes, polished clear character rendering",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:戏剧性神秘暗剪影",
+    "zh": "戏剧性神秘暗剪影",
+    "desc": "MOSS 画风预设",
+    "prompt": "dramatic low-key anime illustration, high_contrast, large connected near-black shadow shapes, selective hard-edged light revealing only a few facial and clothing planes, thin controlled silhouette highlights, warm illuminated skin against cool dark midtones, minimal reflected light, fine contours disappearing naturally into shadow, small sharply defined eye reflections, sparse interior detail, strong asymmetrical light-dark composition",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:圆润简洁数码萌系",
+    "zh": "圆润简洁数码萌系",
+    "desc": "MOSS 画风预设",
+    "prompt": "cute graphic anime illustration, rounded compact shape language, smooth slightly weighted outer contours, sparse fine interior lines, simplified rounded hair locks, large clear eyes with economical iris detail, small expressive mouth, clean opaque local colors, tiny single-step shadow patches, restrained cheek accents, broad uncluttered facial planes, crisp digital edges, charming readable silhouettes and expressive gestures",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  },
+  {
+    "tag": "moss-preset:雕塑力量感半厚涂",
+    "zh": "雕塑力量感半厚涂",
+    "desc": "MOSS 画风预设",
+    "prompt": "semi-painted digital anime illustration, sculptural planar rendering, broad opaque brush-shaped color planes, hard-edged shadows alternating with a few short blended transitions, selective contour lines at structural overlaps, compressed fine detail, strong contact shadows, matte skin shading, restrained metallic reflections, angular hair masses with narrow directional highlights, clear warm-cool plane changes, sharply resolved facial features, solid dimensional forms",
+    "source": "ComfyUI-NewBie-LLM-Formatter/LPF_config.json.example"
+  }
+]

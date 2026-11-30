@@ -30,7 +30,7 @@ test('native DSH recovery schedules five durable retries for the observed body t
         for (let attempt = 1; attempt <= 5; attempt++) assert.deepEqual(await recover(overloaded, async () => undefined), { kind: 'retry' });
         assert.equal(await recover(overloaded, async () => undefined), undefined);
         assert.equal(events.filter(event => event.type === 'llm/retry').length, 10);
-        for (const code of ['PROVIDER_ERROR', 'INVALID_CREDENTIAL']) assert.equal(await recover({ ...payload, failure: { code, message: 'permanent failure' } }, async () => undefined), undefined);
+        for (const code of ['PROVIDER_ERROR', 'INVALID_CREDENTIAL', classifyProviderFailure('Free usage limit reached.')]) assert.equal(await recover({ ...payload, failure: { code, message: 'permanent failure' } }, async () => undefined), undefined);
         const controller = new AbortController(); controller.abort(new Error('user cancelled'));
         assert.equal(await recover({ ...payload, signal: controller.signal }, async () => undefined), undefined);
         assert.equal(events.length, 20);

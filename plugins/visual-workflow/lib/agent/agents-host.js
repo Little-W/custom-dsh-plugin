@@ -4,6 +4,7 @@
 // （可用性/取根 Agent/followup 注入/回合终态/子代理存活），以及 agents/subagents
 // 服务的惰性解析（运行时守卫，零官方类型依赖）。
 // ---------------------------------------------------------------------------
+import { conversationCheckpoint } from '../orchestrator/checkpoint.js';
 // 会话事件流读取
 // ---------------------------------------------------------------------------
 // 事件流访问形态：seq（当前日志长度）/ eventAt(seq) 取单个事件 / events 数组。
@@ -99,6 +100,36 @@ export class CordisAgentHost {
             throw new Error('当前会话 Agent 未激活；请先在对话区发送一条消息后重试');
         }
         agent.followup(message);
+    }
+    /** Discover live descendants from native ownership, including nested workers. */
+    liveDescendantSessionIds(sessionId) {
+        const agents = this.agentsService()?.list?.() ?? [];
+        const found = new Set([sessionId]);
+        for (let changed = true; changed;) {
+            changed = false;
+            for (const agent of agents) {
+                if (!found.has(agent.id) && found.has(agent.session?.header?.parentSession)) {
+                    found.add(agent.id); changed = true;
+                }
+            }
+        }
+        found.delete(sessionId);
+        return [...found];
+    }
+    /** Read/flush native journals without activating or replaying a child. */
+    async captureSessionState(sessionId) {
+        const agent = this.agentsService()?.get(sessionId);
+        if (agent?.session) {
+            const sessions = this.ctx.get('sessions');
+            if (typeof sessions?.flush === 'function' && await sessions.flush(agent.session) === false)
+                throw new Error(`会话 ${sessionId} 的持久化服务尚未就绪`);
+            return conversationCheckpoint(sessionId, agent.session.snapshotEvents().slice(agent.session.inheritedEventCount ?? 0), agent.status);
+        }
+        const query = this.ctx.get('sessionQuery');
+        if (typeof query?.observeSession !== 'function') return null;
+        const observation = await query.observeSession(sessionId);
+        try { return conversationCheckpoint(sessionId, observation.events.slice(observation.inheritedEventCount ?? 0)); }
+        finally { observation[Symbol.dispose]?.(); }
     }
     async interruptRoot(sessionId) {
         await this.interruptSessionFamily(sessionId);

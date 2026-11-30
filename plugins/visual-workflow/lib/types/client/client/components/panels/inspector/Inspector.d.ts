@@ -3,6 +3,7 @@ import type { EditorData, StudioState } from '../../../studio/studio-state.js';
 import type { WorkflowTemplate } from '../../../../host/shared/graph-model.js';
 export interface InspectorProps {
     copy: Dict;
+    remote?: import('../../../hooks/useRemote.js').RemoteFace;
     open: boolean;
     width: number;
     editorData: EditorData | null;

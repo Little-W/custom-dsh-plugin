@@ -8,7 +8,7 @@
 // 拓扑不进指令：只给召回入口（wf_org_catalog 的 instance 通道），宿主路径不出现在文本里。
 import { buildHybridPrompt, buildOrchestratorPrompt, buildParentExecutorPrompt, buildParentTaskSpec, } from '../prompts/index.js';
 import { nodeHasFlowIn, nodeParticipatesInFlow } from '../graph/index.js';
-import { collabGroupList, labelOf, pauseNodeIdsOf } from './graph-facts.js';
+import { buildNodeContextFacts, collabGroupList, labelOf, pauseNodeIdsOf } from './graph-facts.js';
 /**
  * 父代理提示词变体判定（三情况，纯函数）：
  *   - orchestrator：纯编排——无父代理节点，或父代理（含其虚拟节点）未被流程线驱动
@@ -26,6 +26,8 @@ export function parentPromptVariantOf(flow) {
     const othersActive = flow.nodes.some((n) => {
         if (n.id === parent.id)
             return false;
+        if (n.kind === 'group' && n.data.dynamic === true)
+            return nodeParticipatesInFlow(flow, n.id);
         // 执行单元只有 agent 节点（含 Team 成员）：Team 卡片是包裹层，不是执行主体（用户裁决 2026-10）；
         // Team 成员节点虽不连流程线（组内成员仅 ctx/db 连接点），但它确实是父代理要调度的执行主体，
         // 故参与流程的 agent 与「属于某个 Team 的 agent」都算其他执行单元。
@@ -106,11 +108,17 @@ export function buildParentRunPrompt(input) {
         }));
     }
     // 情况1：纯编排；或 hybrid/executor 在续跑中父代理执行单元已 ok（继承完成 → 纯编排语义）
-    return buildOrchestratorPrompt(directiveParams(flow, mode, {
+    const prompt = buildOrchestratorPrompt(directiveParams(flow, mode, {
         ...(resume ? { resume } : {}),
         ...(input.question ? { question: input.question } : {}),
         systemLanguage,
     }));
+    const parent = flow.nodes.find(node => node.kind === 'parent');
+    if (!parent) return prompt;
+    const facts = buildNodeContextFacts({ flow, node: parent, snapshot: { nodes: [] }, documentTextLimit: 16000, systemLanguage });
+    if (!facts.upstreamContext.length && !facts.dbToolHint) return prompt;
+    const context = facts.upstreamContext.map(item => `### ${item.source}\n${item.content}`).join('\n\n');
+    return `${prompt}\n\n## ${systemLanguage === 'en' ? 'Connected reference material' : '已连接的参考资料'}\n${[context, facts.dbToolHint].filter(Boolean).join('\n\n')}`;
 }
 // Preserve the orchestration public export while keeping prompt text in its owning module.
 export { buildCheckpointResumePrompt } from '../prompts/index.js';

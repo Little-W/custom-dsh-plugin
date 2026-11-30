@@ -2,6 +2,8 @@
 export declare const VISUAL_WORKFLOW_PROMPT_SECTION = "visual-workflow:prompt";
 /** 子代理提示词注入状态（runner 在节点启动后写入；bindParent 也使用）。 */
 export interface ChildPromptState {
+    /** Required per-step workflow state; read lazily from the active run. */
+    runtimeContext?: () => string;
     /** 节点自定义 System Prompt（角色 Prompt；可为空）。 */
     systemPrompt: string;
     /** 官方系统提示词注入开关（默认 true）。 */

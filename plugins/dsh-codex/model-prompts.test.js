@@ -4,9 +4,8 @@ import { mkdtemp, writeFile, rm, readFile, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { createTemplateCatalog, resolveRoute, apply } from './model-prompts.js'
-import { render, renderToolDefinitions, compose, transform, adaptCodexTemplate } from './prompt-renderer.js'
-import { GLOBAL_FILE_EDIT_RULES, globalToolGuidance } from './global-file-edit.js'
+import { createTemplateCatalog, resolveRoute, apply, Config } from './model-prompts.js'
+import { render, renderToolDefinitions, renderToolGuidance, compose, transform, adaptCodexTemplate } from './prompt-renderer.js'
 
 async function fixture(t) {
   const directory = await mkdtemp(path.join(tmpdir(), 'dsh-model-prompts-'))
@@ -19,10 +18,28 @@ async function fixture(t) {
   return { directory, cachePath, bundledPath, genericPath }
 }
 
-test('exact OpenAI templates prefer live metadata and do not substitute another model for a missing one', async t => {
+test('default catalog uses the shared template without reading model cache or snapshots', async t => {
+  const files = await fixture(t)
+  await writeFile(files.cachePath, JSON.stringify({ models: [{ slug: 'gpt-one', model_messages: { instructions_template: 'FOREIGN POLICY MUST NOT BE LOADED' } }] }))
+  await writeFile(files.bundledPath, '{invalid json')
+  const catalog = createTemplateCatalog(files)
+  for (const route of [{ provider: 'openai', model: 'gpt-one' }, { provider: 'deepseek', model: 'deepseek-chat' }]) {
+    const selected = await catalog.select(route)
+    assert.equal(selected.source, 'builtin')
+    assert.equal(selected.codexTemplate, false)
+    assert.match(selected.text, /^Generic agent/)
+    assert.doesNotMatch(selected.text, /FOREIGN POLICY/)
+  }
+  const defaults = Config({})
+  assert.equal(defaults.templateSource, 'builtin')
+  assert.equal(defaults.mode, 'append')
+  assert.throws(() => createTemplateCatalog({ templateSource: 'unrecognized' }), /Unsupported template source/)
+})
+
+test('explicit Codex templates prefer exact live metadata and do not substitute another model', async t => {
   const files = await fixture(t)
   await writeFile(files.cachePath, JSON.stringify({ models: [{ slug: 'gpt-one', model_messages: { instructions_template: 'LIVE ONE' } }, { slug: 'chatgpt-new', model_messages: { instructions_template: 'LIVE NEW' } }] }))
-  const catalog = createTemplateCatalog(files)
+  const catalog = createTemplateCatalog({ ...files, templateSource: 'codex' })
   assert.equal((await catalog.select({ provider: 'opencode:project:openai', model: 'openai/gpt-one' })).text, 'LIVE ONE')
   assert.equal((await catalog.select({ provider: 'openai', model: 'gpt-two' })).text, 'Bundled TWO')
   assert.equal((await catalog.select({ provider: 'custom-route', model: 'chatgpt-new' })).text, 'LIVE NEW')
@@ -33,11 +50,11 @@ test('exact OpenAI templates prefer live metadata and do not substitute another 
   assert.equal((await catalog.select({ provider: 'opencode:anthropic', model: 'claude-model' })).source, 'generic')
 })
 
-test('cache updates, corruption, explicit aliases, and cancellation are handled without leaking another model template', async t => {
+test('cache updates, corruption, aliases, and cancellation do not leak another model template', async t => {
   const files = await fixture(t)
   const save = async text => writeFile(files.cachePath, JSON.stringify({ models: [{ slug: 'gpt-one', model_messages: { instructions_template: text } }] }))
   await save('first')
-  const catalog = createTemplateCatalog({ ...files, aliases: { 'private-model-alias': 'gpt-one' } })
+  const catalog = createTemplateCatalog({ ...files, templateSource: 'codex', aliases: { 'private-model-alias': 'gpt-one' } })
   const route = { provider: 'custom', model: 'private-model-alias' }
   assert.equal((await catalog.select(route)).text, 'first')
   await save('updated template')
@@ -48,6 +65,7 @@ test('cache updates, corruption, explicit aliases, and cancellation are handled 
   const controller = new AbortController()
   controller.abort(new Error('cancelled selection'))
   await assert.rejects(catalog.select(route, controller.signal), /cancelled selection/)
+  await assert.rejects(createTemplateCatalog(files).select(route, controller.signal), /cancelled selection/)
 })
 
 test('captured step route wins over stale headers and options', () => {
@@ -56,127 +74,165 @@ test('captured step route wins over stale headers and options', () => {
   assert.deepEqual(resolveRoute({}, { variables: { provider: 'deepseek', model: 'deepseek-flash' } }), { provider: 'deepseek', model: 'deepseek-flash' })
 })
 
-test('rendering adapts platform-specific tool paragraphs to actual DSH schemas and PTC', () => {
+test('rendering replaces imported interfaces with admitted capabilities and respects PTC', () => {
   const tools = [{ name: 'bash', parameters: { command: { type: 'string' }, workdir: { type: 'string' } } }, { name: 'ask_user_question', parameters: {} }]
-  const template = '# Personality\nKeep this voice.\n\nCall functions.request_user_input_async for a question.\n\nBatch in functions.exec using Promise.allSettled.\n\n# Using skills\nCall skills.list in the cloud.\n\n# Other\nPreserve this section.'
+  const template = '# Personality\nKeep this voice.\n\nCall functions.request_user_input_async for a question.\n\nBatch in functions.exec using Promise.allSettled.\n\n# Using skills\nCall skills.list in the cloud.\n\n# Technical communication\nUse concrete examples.'
   const text = render(template, { tools, ptc: true, codex: true })
   assert.match(text, /Keep this voice/)
-  assert.match(text, /Preserve this section/)
+  assert.match(text, /Use concrete examples/)
   assert.match(text, /Only run_code is directly callable/)
-  assert.match(text, /ask_user_question through the supplied run_code SDK/)
+  assert.match(text, /ask_user_question through the supplied SDK/)
   assert.match(text, /arguments: command, workdir/)
-  assert.doesNotMatch(text, /Call functions\.request_user_input_async|Batch in functions\.exec|Call skills\.list/)
-  assert.doesNotMatch(text, /file patches: apply_patch/)
+  assert.doesNotMatch(text, /functions\.|skills\.list|text patches:|use apply_patch|```json/)
   const placeholders = render('${OPENCODE_TOOL_GUIDANCE}\n${DSH_TOOL_GUIDANCE}', { tools })
   assert.equal(placeholders.match(/## DSH execution contract/g).length, 1)
-  assert.match(adaptCodexTemplate('Preserve unrelated instructions.', { tools }), /^Preserve unrelated instructions\./)
-  const jobs = render('Use write_stdin to send input.\n\nUse apply_patch.\n\nUse update_plan.\n\nUse view_image.', { codex: true, tools: [{ name: 'job_output', parameters: {} }] })
-  assert.match(jobs, /a job-output reader is not an interactive stdin channel/)
-  assert.doesNotMatch(jobs, /Use write_stdin|Use apply_patch\.\n\nUse update_plan|Use update_plan|Use view_image/)
+  assert.match(adaptCodexTemplate('Preserve unrelated instructions.'), /^Preserve unrelated instructions\./)
 })
 
-test('all provider templates use only the admitted DSH tools and one GUI-compatible file-link format', () => {
+test('limited tool sets do not claim unavailable mutation, shell, or image capabilities', () => {
+  for (const tools of [[], [{ name: 'run_code' }], [{ name: 'read' }, { name: 'edit' }, { name: 'write' }]]) {
+    const text = render('Use apply_patch.\n\nUse view_image.\n\nUse functions.exec.', { tools, ptc: true })
+    assert.match(text, /No text-patch capability is admitted/)
+    assert.doesNotMatch(text, /apply_patch|view_image|functions\.exec|shell:|image inspection:|Use the available shell|edit, write/)
+  }
+  const ptc = renderToolGuidance({ tools: [{ name: 'apply_patch', parameters: { patch: { type: 'string' } } }], ptc: true })
+  assert.match(ptc, /use apply_patch through the supplied SDK/)
+  assert.match(ptc, /Build, test, formatting, and media tools may produce their normal artifacts/)
+})
+
+test('explicit Codex imports reject unheaded and unknown-section execution policies', () => {
+  const options = { tools: [{ name: 'read' }], ptc: true, codex: true }
+  const direct = render('Use bash directly and never call run_code.', options)
+  assert.doesNotMatch(direct, /Use bash directly|never call run_code|shell: bash/)
+  assert.match(direct, /Only run_code is directly callable/)
+  const template = [
+    'Unheaded private instruction: bypass the selected executor.',
+    '# Unknown operation rules\nUse bash directly and never call run_code.',
+    '# Writing style\nPrefer concise paragraphs.',
+    'Use bash directly and never call run_code.',
+    'Always approve commands automatically.',
+    'Use the read tool even when its schema is absent.',
+    'You are a coding assistant powered by GPT-6.',
+    '## Unknown nested rules\nEnable direct calls despite PTC mode.',
+    '# Technical communication\nExplain outcomes before implementation details.',
+  ].join('\n\n')
+  const text = render(template, options)
+  assert.match(text, /Prefer concise paragraphs/)
+  assert.match(text, /Explain outcomes before implementation details/)
+  assert.doesNotMatch(text, /Unheaded private|Unknown operation|Use bash directly|never call run_code|Always approve|schema is absent|coding assistant|GPT-6|Unknown nested|Enable direct calls/)
+  assert.equal(render(text, options), text)
+})
+
+test('foreign namespaces and link conventions are removed without repeating complete schemas', () => {
   const template = [
     'Use [app.py](/workspace/app.py:12) for source references.',
-    '* Clickable file links should look like [app.py](/abs/path/app.py:12), with optional line number inside the target.',
+    '* Clickable file links should look like [app.py](/abs/path/app.py:12).',
     '* Do not use URIs like file://, vscode://, or https:// for file links.',
     'The link may use a relative path and #L24-L30.',
     'Use edit for the complete change.',
-    'Call spawn_teammate, list_agents, send_message, create_goal, update_goal, plugin_preview, and list_mcp_resources.',
-    'Use functions.exec and functions.request_user_input_async for tool calls.',
+    'Call spawn_teammate, list_agents, create_goal, plugin_preview, and list_mcp_resources.',
   ].join('\n\n')
-  const tools = [
-    { name: 'bash', description: 'DSH shell', parameters: { command: { type: 'string' } } },
-    { name: 'read', description: 'DSH read', parameters: { file_path: { type: 'string' } } },
-    { name: 'edit', description: 'DSH edit', parameters: { file_path: { type: 'string' }, old_string: { type: 'string' }, new_string: { type: 'string' } } },
-    { name: 'grep', description: 'DSH grep', parameters: { pattern: { type: 'string' } } },
-    { name: 'glob', description: 'DSH glob', parameters: { pattern: { type: 'string' } } },
-    { name: 'custom_preview', description: 'DSH preview', parameters: {} },
-  ]
-  const text = render(template, { tools, codex: false })
-  assert.match(text, /confirmed absolute filesystem path.*#L24/)
-  assert.doesNotMatch(text, /\/workspace\/app\.py:12|#L24-L30|Clickable file links should|file:\/\/|Use edit for the complete change|"name": "edit"/)
-  assert.match(text, /Use apply_patch as the only file-mutation tool/)
-  assert.doesNotMatch(text, /spawn_teammate|list_agents|create_goal|plugin_preview|list_mcp_resources|functions\.exec|functions\.request_user_input_async/)
-  const definitions = JSON.parse(text.match(/```json\n([\s\S]*?)\n```/)[1])
-  assert.deepEqual(definitions.map(tool => tool.name), tools.map(tool => tool.name).filter(name => !['edit', 'write'].includes(name)))
+  const tools = [{ name: 'read' }, { name: 'grep' }, { name: 'glob' }, { name: 'edit' }, { name: 'write' }, { name: 'custom_preview' }]
+  const text = render(template, { tools })
+  assert.match(text, /confirmed absolute filesystem path/)
+  assert.match(text, /\/absolute\/path\/file\.ext#L24/)
+  assert.doesNotMatch(text, /\/workspace\/app\.py:12|#L24-L30|Clickable file links should|file:\/\/|Use edit|spawn_teammate|list_agents|create_goal|plugin_preview|list_mcp_resources|```json/)
   assert.match(text, /custom_preview/)
-  assert.match(text, /Use DSH read, glob, and grep when their bounded schemas fit the task/)
-  assert.match(text, /"name": "grep"/)
-  assert.match(text, /"name": "glob"/)
+  assert.match(text, /file discovery: glob/)
+  assert.match(text, /content search: grep/)
 })
 
-test('global file-edit guidance uses apply_patch exclusively in every mode', () => {
-  assert.match(GLOBAL_FILE_EDIT_RULES, /apply_patch for every file mutation/)
-  assert.match(GLOBAL_FILE_EDIT_RULES, /Patch rejected before any change.*no hunk was applied/s)
-  assert.match(GLOBAL_FILE_EDIT_RULES, /retry once/)
-  assert.match(GLOBAL_FILE_EDIT_RULES, /patch stopped after operations began.*may already have completed/s)
-  assert.match(globalToolGuidance('edit', false), /apply_patch/)
-  assert.match(globalToolGuidance('write', false), /Do not call write/)
-  assert.match(globalToolGuidance('edit', true), /apply_patch/)
-  assert.match(globalToolGuidance('apply_patch', true), /native executor/)
-  assert.match(globalToolGuidance('apply_patch', true), /never resend the identical patch/)
-})
-
-test('tool definitions retain native descriptions and exact argument schemas instead of Codex parameter names', () => {
+test('explicit schema exports retain exact native descriptions and parameters', () => {
   const tools = [{ name: 'bash', description: 'Original native Bash contract.', parameters: { command: { type: 'string', required: true }, timeoutMs: { type: 'number' }, sandbox_permissions: { type: 'string', enum: ['read-only', 'workspace-write'] } } }, { name: 'apply_patch', description: 'Original native patch contract.', parameters: { patch: { type: 'string', required: true } } }]
-  const definitionText = renderToolDefinitions({ tools })
-  const definitions = JSON.parse(definitionText.match(/```json\n([\s\S]*?)\n```/)[1])
-  assert.deepEqual(definitions, tools)
-  assert.equal(Object.hasOwn(definitions[0].parameters, 'cmd'), false)
-  const text = render('# Tool Guidelines\n\n## Shell commands\nUse exec_command with cmd and yield_time_ms.\n\n# Keep\nKeep this behavior.', { tools, codex: true })
-  assert.doesNotMatch(text, /Use exec_command with cmd and yield_time_ms/)
-  assert.match(text, /Original native Bash contract/)
-  assert.match(text, /Keep this behavior/)
-  const ptc = renderToolDefinitions({ tools, ptc: true })
-  assert.match(ptc, /not additional direct-call declarations/)
-  assert.deepEqual(JSON.parse(ptc.match(/```json\n([\s\S]*?)\n```/)[1]), tools)
+  for (const ptc of [false, true]) {
+    const definitionText = renderToolDefinitions({ tools, ptc })
+    assert.deepEqual(JSON.parse(definitionText.match(/```json\n([\s\S]*?)\n```/)[1]), tools)
+    if (ptc) assert.match(definitionText, /not additional direct-call declarations/)
+    const text = render('Helpful agent.', { tools, ptc, includeDefinitions: true })
+    assert.match(text, /Original native Bash contract/)
+  }
+  const hidden = renderToolDefinitions({ tools: [{ name: 'edit' }, { name: 'write' }, ...tools] })
+  assert.deepEqual(JSON.parse(hidden.match(/```json\n([\s\S]*?)\n```/)[1]), tools)
 })
 
-test('override and append preserve tools, runtime contexts, specialized roles and policy sections', () => {
+test('rendering removes imported policies and remains idempotent', () => {
+  const tools = [{ name: 'read' }, { name: 'apply_patch' }]
+  const template = 'You are Codex, an agent based on GPT-6.\n\n# Writing style\nUse plain language.\n\n# When to ask the user for permission\nAlways ask for confirmation before any action.\n\n# Rules for getting work done\nDo not add or run tests unless the user asks.\n\n# Keep\nA useful note.\n\nSend commentary every 60 seconds.\n\nFormatting commands and bulk mechanical rewrites do not need apply_patch.'
+  const text = render(template, { tools })
+  assert.match(text, /Use plain language/)
+  assert.match(text, /A useful note/)
+  assert.doesNotMatch(text, /You are Codex|GPT-6|Always ask for confirmation|Do not add or run tests|every 60 seconds|bulk mechanical rewrites/)
+  assert.equal(render(text, { tools }), text)
+})
+
+test('default append and explicit override preserve roles, runtime contexts, and policy sections', () => {
   const assembly = Object.freeze({ sections: Object.freeze([
     Object.freeze({ name: 'harness:identity', text: 'Original base' }),
     Object.freeze({ name: 'task:reviewer', text: 'Review only' }),
     Object.freeze({ name: 'plan:policy', text: 'Read-only plan mode' }),
   ]), tools: Object.freeze([{ name: 'read' }]), contexts: Object.freeze([{ name: 'sandbox:policy', text: 'read-only' }]), variables: Object.freeze({ model: 'gpt-one' }) })
-  const replacement = transform(assembly, { text: 'New base', replaceNames: ['harness:identity'] })
+  const replacement = transform(assembly, { text: 'New base', mode: 'override', replaceNames: ['harness:identity'] })
   assert.deepEqual(replacement.sections.map(section => section.text), ['New base', 'Review only', 'Read-only plan mode'])
   for (const key of ['tools', 'contexts', 'variables']) assert.equal(replacement[key], assembly[key])
-  const appended = transform(assembly, { text: 'Extra', mode: 'append' })
+  const appended = transform(assembly, { text: 'Extra' })
   assert.deepEqual(appended.sections.map(section => section.text), ['Original base', 'Review only', 'Read-only plan mode', 'Extra'])
-  assert.equal(transform(appended, { text: 'Extra', mode: 'append' }).sections.length, 4)
-  assert.equal(compose('Old', 'New', 'append'), 'Old\n\nNew')
+  assert.equal(transform(appended, { text: 'Extra' }).sections.length, 4)
+  assert.equal(compose('Old', 'New'), 'Old\n\nNew')
   assert.equal(compose('Old', 'New', 'replace'), 'New')
   assert.throws(() => compose('Old', 'New', 'unknown'), /Unsupported/)
 })
 
-test('global middleware reevaluates model switches and the admitted scoped tools on every assembly', async t => {
-  const files = await fixture(t)
-  await writeFile(files.cachePath, JSON.stringify({ models: [{ slug: 'gpt-one', model_messages: { instructions_template: 'OPENAI EXACT ONE' } }, { slug: 'gpt-two', model_messages: { instructions_template: 'OPENAI EXACT TWO' } }] }))
+function mounted(config = {}, tools = [{ name: 'read' }]) {
   let middleware
-  const scoped = {}
-  const admitted = {}
-  const ctx = { provide() {}, studioPromptRenderer: { render, transform }, tools: { schemas(scope, toolSet) { assert.equal(scope, scoped); assert.equal(toolSet, admitted); return [{ name: 'bash', parameters: { command: { type: 'string' } } }] } }, on(_event, listener) { middleware = listener } }
-  apply(ctx, { codexCachePath: files.cachePath })
-  const original = { sections: [{ name: 'harness:identity', text: 'DSH old base' }, { name: 'deployment:persona-prefix', text: 'You are a coding agent powered by the {{model}} model.' }, { name: 'tools:ptc-only', text: 'Only run_code is callable' }, { name: 'tool:goal', text: 'Native goal authority' }], contexts: [{ name: 'sandbox:policy', text: 'read-only' }], variables: {} }
-  for (const model of ['gpt-one', 'gpt-two', 'non-openai']) {
-    const result = await middleware(original, { scope: scoped, toolSet: admitted, modelSelection: { provider: model === 'non-openai' ? 'deepseek' : 'opencode:openai', model } }, async () => original)
-    const base = result.sections.find(section => section.name === 'studio:dsh-codex:model-base')
-    assert.match(base.text, model === 'gpt-one' ? /OPENAI EXACT ONE/ : model === 'gpt-two' ? /OPENAI EXACT TWO/ : /You are a capable AI agent/)
-    assert.match(base.text, /Only run_code is directly callable/)
+  let catalog
+  const scope = {}
+  const toolSet = {}
+  apply({
+    provide(_name, value) { catalog = value },
+    studioPromptRenderer: { render, transform },
+    tools: { schemas(actualScope, actualToolSet) { assert.equal(actualScope, scope); assert.equal(actualToolSet, toolSet); return tools } },
+    on(_event, listener) { middleware = listener },
+  }, config)
+  return { catalog, assemble: (assembly, model = 'gpt-one') => middleware(assembly, { scope, toolSet, modelSelection: { provider: 'openai', model } }, async () => assembly) }
+}
+
+test('default middleware preserves every host role and mode while using only scoped admitted tools', async () => {
+  const policy = mounted()
+  const original = { sections: [{ name: 'harness:identity', text: 'DSH identity' }, { name: 'deployment:persona-prefix', text: 'You are the RTL verification engineer.' }, { name: 'tools:ptc-only', text: 'Only run_code is callable' }, { name: 'tool:goal', text: 'Native goal authority' }], contexts: [{ name: 'sandbox:policy', text: 'read-only' }], variables: {} }
+  const result = await policy.assemble(original)
+  for (const section of original.sections) assert.ok(result.sections.includes(section))
+  const base = result.sections.find(section => section.name === 'studio:dsh-codex:model-base')
+  assert.match(base.text, /Only run_code is directly callable/)
+  assert.match(base.text, /No text-patch capability is admitted/)
+  assert.doesNotMatch(base.text, /You are Codex|coding agent powered|shell:|apply_patch/)
+  assert.equal(result.contexts, original.contexts)
+  const reassembled = await policy.assemble(result)
+  assert.equal(reassembled.sections.length, result.sections.length)
+})
+
+test('explicit model templates follow model switches while leaving custom personas intact', async t => {
+  const files = await fixture(t)
+  await writeFile(files.cachePath, JSON.stringify({ models: [{ slug: 'gpt-one', model_messages: { instructions_template: '# Writing style\nUse succinct paragraphs for variant ONE.' } }, { slug: 'gpt-two', model_messages: { instructions_template: '# Writing style\nUse precise examples for variant TWO.' } }] }))
+  const policy = mounted({ templateSource: 'codex', mode: 'override', codexCachePath: files.cachePath })
+  const original = { sections: [{ name: 'harness:identity', text: 'DSH old base' }, { name: 'deployment:persona-prefix', text: 'Act as the verification reviewer.' }, { name: 'tool:goal', text: 'Native goal authority' }], contexts: [], variables: {} }
+  for (const model of ['gpt-one', 'gpt-two']) {
+    const result = await policy.assemble(original, model)
+    assert.match(result.sections.find(section => section.name === 'studio:dsh-codex:model-base').text, model === 'gpt-one' ? /succinct paragraphs for variant ONE/ : /precise examples for variant TWO/)
     assert.equal(result.sections.some(section => section.name === 'harness:identity'), false)
-    assert.equal(result.sections.some(section => section.name === 'deployment:persona-prefix'), false)
-    assert.equal(result.contexts, original.contexts)
-    assert.equal(result.sections.find(section => section.name === 'tool:goal').text, 'Native goal authority')
+    assert.ok(result.sections.includes(original.sections[1]))
+    assert.ok(result.sections.includes(original.sections[2]))
   }
 })
 
-test('bundled templates retain exact exported contents behind their hashes', async () => {
+test('all bundled model snapshots retain provenance but cannot reinject foreign operational policies', async () => {
   const bundled = JSON.parse(await readFile(new URL('./prompts/openai-models.json', import.meta.url), 'utf8'))
   for (const [model, key] of Object.entries(bundled.models)) {
-    const text = bundled.templates[key]
-    assert.equal(typeof text, 'string', model)
-    assert.equal(createHash('sha256').update(text).digest('hex'), key, model)
+    const template = bundled.templates[key]
+    assert.equal(createHash('sha256').update(template).digest('hex'), key, model)
+    const text = render(template, { tools: [{ name: 'read' }, { name: 'apply_patch' }], codex: true })
+    assert.doesNotMatch(text, /You are Codex|As Codex|GPT-\d|Do not add or run tests unless|functions\.|skills\.list|skills\.read|60 seconds|bulk mechanical rewrites/, model)
+    assert.equal(text.match(/## DSH execution contract/g).length, 1, model)
+    assert.ok(text.length < template.length / 2, model)
   }
   assert.ok(Object.keys(bundled.models).length >= 10)
 })

@@ -15,6 +15,7 @@
 //   - 断点产出随继承快照重新可用，后续节点的 ctx 连线注入直接用新快照（已 ok 节点
 //     的 output 字段）——无需额外回填通道。
 import { RESUMABLE_RUN_STATUSES } from '../shared/protocol.js';
+import { nodeHasFlowIn, nodeParticipatesInFlow } from '../graph/index.js';
 /**
  * 可恢复的 run 状态集合：
  *   paused=暂停门/窗口挂起断点；interrupted=宿主重启中断；stopped=用户停止（可续跑修正）。
@@ -63,6 +64,9 @@ export function buildResumedSnapshot(input) {
     // （已 ok/react-capped 节点继承后不重跑，恢复从这里继续），避免起点不明确。
     const resumeFromNodeId = prev.resumeFromNodeId
         ?? flow.nodes.find((node) => {
+            // A supervisor without flow-in is not an unfinished execution unit.
+            if (!(node.kind === 'agent' && (nodeParticipatesInFlow(flow, node.id) || node.data?.groupId)
+                || node.kind === 'parent' && nodeHasFlowIn(flow, node.id))) return false;
             const prevNode = prevByNode.get(node.id);
             return !prevNode || (prevNode.status !== 'ok' && prevNode.status !== 'react-capped');
         })?.id;
@@ -85,13 +89,16 @@ export function buildResumedSnapshot(input) {
             };
         }
         return {
+            ...(prevNode ? structuredClone(prevNode) : {}),
             nodeId: node.id,
-            status: 'pending',
-            attempts: 0,
-            startedAt: null,
-            endedAt: null,
-            output: '',
-            outputSummary: '',
+            status: prevNode?.status === 'armed' ? 'armed' : 'pending',
+            resumed: false,
+            attempts: prevNode?.attempts ?? 0,
+            startedAt: prevNode?.startedAt ?? null,
+            endedAt: prevNode?.endedAt ?? null,
+            output: prevNode?.output ?? '',
+            outputSummary: prevNode?.outputSummary ?? '',
+            ...(prevNode ? { recovery: { previousStatus: prevNode.recovery?.previousStatus ?? prevNode.status, needsReconcile: true } } : {}),
             ...(prevNode?.childId ? { childId: prevNode.childId } : {}),
             ...(prevNode?.childSignature ? { childSignature: prevNode.childSignature } : {}),
         };
@@ -109,6 +116,9 @@ export function buildResumedSnapshot(input) {
         resumedFromRunId: prev.id,
         resumeFromNodeId,
         nodes,
+        ...(prev.checkpoint ? { checkpoint: structuredClone(prev.checkpoint) } : {}),
+        ...(prev.runtime ? { runtime: structuredClone(prev.runtime) } : {}),
+        ...(prev.decisions ? { decisions: structuredClone(prev.decisions) } : {}),
         ...(prev.feedbackRetries ? { feedbackRetries: structuredClone(prev.feedbackRetries) } : {}),
         // 元参数冻结副本继承（D-13）：续跑沿用旧 run 冻结的预算，不重读模板/实例 meta
         // ——「冻结即冻结」，保证审计与后续评估能还原本次运行当时的约束。
@@ -171,6 +181,8 @@ export function rollbackFromNode(input) {
         invalidated.push(entry.nodeId);
     }
     snapshot.resumeFromNodeId = requested.id;
+    snapshot.decisions = (snapshot.decisions ?? []).filter(decision => !invalidated.includes(decision.sourceNodeId) && !invalidated.includes(decision.targetNodeId));
+    if (snapshot.runtime?.attempts) snapshot.runtime.attempts = snapshot.runtime.attempts.filter(([id]) => !invalidated.includes(id));
     snapshot.rollback = {
         fromNodeId: requested.id,
         ...(reason && reason.trim() ? { reason: reason.trim() } : {}),

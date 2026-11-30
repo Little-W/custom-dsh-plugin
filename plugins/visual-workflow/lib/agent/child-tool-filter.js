@@ -14,8 +14,7 @@
 //   - 名单由 resolveAgentTools 解析（已剔除永不进子代理的工具、官方保留传输名与
 //     官方 Team 工具名——后两者进入 restrict 名单会被官方「未知全局工具」校验拒绝）；
 //   - 空名单不安装 restrict（与官方路径一致：空表示不限制继承面）；
-//   - restrict 抛错按「尽力而为」处理：不阻断子代理创建，工具可见性退回继承面，
-//     并保留 childVisibilityContribution 的 deny 双保险。
+//   - 非空白名单必须成功装配；失败时阻止创建，避免静默放宽为父代理工具集。
 import { AsyncLocalStorage } from 'node:async_hooks';
 /**
  * 创建子代理工具白名单装配。
@@ -30,19 +29,13 @@ export function createChildToolFilterSetup() {
         if (!allow || allow.length === 0)
             return () => { };
         try {
-            if (rawChildCtx === null || typeof rawChildCtx !== 'object')
-                return () => { };
-            const childCtx = rawChildCtx;
-            if (typeof childCtx.get !== 'function')
-                return () => { };
-            const tools = childCtx.get('tools');
-            if (!tools || typeof tools.restrict !== 'function')
-                return () => { };
+            const tools = rawChildCtx?.get?.('tools');
+            if (typeof tools?.restrict !== 'function')
+                throw new Error('scoped tools.restrict is unavailable');
             return tools.restrict({ allow: [...allow] });
         }
-        catch {
-            // 官方校验拒绝（未注册名等）或服务缺失：不阻断创建，可见性退回继承面
-            return () => { };
+        catch (error) {
+            throw new Error(`WF_TOOL_SCOPE_FAILED: cannot install the configured tool allowlist: ${error instanceof Error ? error.message : String(error)}`);
         }
     };
     const contribution = (rawChildCtx) => apply(rawChildCtx, pending.getStore());

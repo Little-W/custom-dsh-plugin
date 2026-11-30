@@ -376,6 +376,9 @@ function nodeEntryOf(node, roleNodeEntryOf, schedulableOf) {
                 label: labelOf(node),
                 collabPrompt: textOf(node.data.collabPrompt),
                 memberIds: Array.isArray(node.data.memberIds) ? node.data.memberIds.map(textOf) : [],
+                dynamic: node.data.dynamic === true,
+                maxMembers: Number(node.data.maxMembers ?? 4),
+                memberRolePrompt: textOf(node.data.memberRolePrompt),
                 // Team 卡片是包裹层，不是调度目标（用户裁决 2026-10）：恒为 false，避免诱导父代理对
                 // 组 id 调用 wf_run_node（会被运行时拒绝）。成员节点各自带自己的 schedulable。
                 schedulable: false,
@@ -402,11 +405,12 @@ function nodeEntryOf(node, roleNodeEntryOf, schedulableOf) {
             };
             return entry;
         }
-        case 'task': {
+        case 'task':
+        case 'resource': {
             const data = node.data;
             const entry = {
                 id: node.id,
-                kind: 'task',
+                kind: node.kind,
                 label: labelOf(node),
                 ...(data.content !== undefined ? { content: textOf(data.content) } : {}),
             };

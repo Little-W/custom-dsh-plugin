@@ -51,6 +51,10 @@ mixInEndpointGroups(VisualWorkflowApi, [
  */
 export const ERROR_STATUS = {
     [EP.ERR_REVISION_CONFLICT]: 409,
+    WF_KNOWLEDGE_CONFLICT: 409,
+    WF_KNOWLEDGE_NOT_FOUND: 404,
+    WF_KNOWLEDGE_VALIDATION: 422,
+    WF_KNOWLEDGE_BAD_ARGS: 400,
     // 写路径归属校验失败（他人实例 / 不存在，两义合一，不泄露存在性）
     [EP.ERR_FLOW_NOT_FOUND]: 404,
     WF_LOCKED: 409,

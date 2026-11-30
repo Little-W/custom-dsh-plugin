@@ -475,6 +475,22 @@ export declare const zh: {
     workspacePlaceholder: string;
     workspaceHint: string;
     sessionWorkingDirectory: string;
+    instanceWorkspaceTitle: string;
+    instanceWorkspaceName: string;
+    instanceWorkspaceRoot: string;
+    instanceWorkspaceLoading: string;
+    instanceWorkspaceUnknown: string;
+    instanceWorkspaceUnregistered: string;
+    instanceWorkspaceEdit: string;
+    instanceWorkspaceRefresh: string;
+    instanceWorkspaceInvalid: string;
+    instanceWorkspaceChoose: string;
+    instanceWorkspaceCustom: string;
+    instanceWorkspaceCancel: string;
+    instanceWorkspaceSave: string;
+    instanceWorkspaceSaving: string;
+    instanceWorkspaceHint: string;
+
     workspacePickerUnavailable: string;
     currentSessionBadge: string;
     overwriteInstanceTitle: string;

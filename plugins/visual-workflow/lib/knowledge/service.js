@@ -8,8 +8,11 @@
 //   - 不读取工作流图、不依赖编排器内部状态——知识库对运行细节只接受调用方显式传入的事实。
 import { createHash } from 'node:crypto';
 import { WfError } from '../orchestrator/errors.js';
-import { KnowledgeStore, renderSkillMarkdown } from './store.js';
+import { KnowledgeStore, renderSkillMarkdown, stripFrontmatter } from './store.js';
 import { knowledgeGuideOf } from './prompt.js';
+import { captureFeedback, pendingFeedbackContext } from './feedback.js';
+import { manageKnowledge, skillHash } from './management.js';
+import { knowledgeMetadata, validateKnowledgeMetadata } from './metadata.js';
 import { DEFAULT_RECALL_LIMIT, ERR_KNOWLEDGE_BAD_ARGS, ERR_KNOWLEDGE_CONFLICT, ERR_KNOWLEDGE_IO, ERR_KNOWLEDGE_VALIDATION, KNOWLEDGE_KINDS, KNOWLEDGE_SCHEMA_VERSION, LESSON_SEVERITIES, MAX_LESSON_CONTEXT, MAX_LESSON_HISTORY, MAX_LESSON_OPTIMIZATION, MAX_LESSON_PROBLEM, MAX_LESSON_RESOLUTION, MAX_LESSON_ROOT_CAUSE, MAX_READ_IDS, MAX_RECALL_LIMIT, MAX_SKILL_CONTENT, MAX_SKILL_DESCRIPTION, MAX_SKILL_NAME, MAX_SKILL_WHEN_TO_USE, MAX_SOURCE, MAX_TAG, MAX_TAGS, SKILL_NAME_PATTERN, SKILL_NAME_PREFIX, } from './constants.js';
 const BM25_K1 = 1.2;
 const BM25_B = 0.75;
@@ -205,14 +208,15 @@ function skillRow(entry) {
     return {
         id: entry.name,
         kind: 'workflow_skill',
-        title: entry.name,
+        title: knowledgeMetadata(entry).title,
+        topic: knowledgeMetadata(entry).topic,
         summary: truncate(entry.description, 200),
         description: entry.description,
         whenToUse: entry.whenToUse ?? '',
         tags: Array.isArray(entry.tags) ? entry.tags : [],
         occurrences: Number(entry.occurrences) || 1,
         updatedAt: entry.updatedAt ?? entry.createdAt ?? '',
-        searchText: [entry.name, entry.description, entry.whenToUse, ...(Array.isArray(entry.tags) ? entry.tags : [])]
+        searchText: [entry.name, knowledgeMetadata(entry).title, knowledgeMetadata(entry).topic, entry.description, entry.whenToUse, ...(Array.isArray(entry.tags) ? entry.tags : [])]
             .filter(Boolean)
             .join('\n'),
     };
@@ -222,13 +226,16 @@ function lessonRow(lesson) {
     return {
         id: lesson.id,
         kind: 'error_lesson',
-        title: truncate(lesson.problem, 120),
+        title: knowledgeMetadata(lesson).title,
+        topic: knowledgeMetadata(lesson).topic,
         summary: truncate(lesson.rootCause, 200),
         severity: lesson.severity ?? 'medium',
         tags: Array.isArray(lesson.tags) ? lesson.tags : [],
         occurrences: Number(lesson.occurrences) || 1,
         updatedAt: lesson.updatedAt ?? lesson.createdAt ?? '',
         searchText: [
+            knowledgeMetadata(lesson).title,
+            knowledgeMetadata(lesson).topic,
             lesson.problem,
             lesson.rootCause,
             lesson.resolution,
@@ -258,6 +265,7 @@ export class KnowledgeService {
         this.store = new KnowledgeStore(dataDir, { env: this.env, logger: this.logger });
         this.skills = null;
         this.runtimeDisposers = new Map();
+        this.runtimeHashes = new Map();
         this.disposed = false;
         this.ready = null;
     }
@@ -266,6 +274,9 @@ export class KnowledgeService {
         if (!this.ready) {
             this.ready = this.store.init().catch((error) => {
                 this.logger.error?.(`[visual-workflow] knowledge: cannot initialize at ${this.dataDir}: ${error?.message ?? error}`);
+                // 一次瞬时 IO 错误不应让知识工具永久失效（旧的已拒绝 promise 会被
+                // 每次调用复用，直到插件重载）。清空缓存，让下一次调用重试 init。
+                this.ready = null;
                 throw error;
             });
             // 避免「还没有调用方 await」时出现未处理拒绝；真正的错误仍由后续 await 抛出。
@@ -289,11 +300,15 @@ export class KnowledgeService {
     async capture(input) {
         return this._guard('capture', async () => {
             const kind = parseKnowledgeKind(input?.kind);
+            if (kind === 'user_feedback') return captureFeedback(this, { ...input, origin: 'agent-summary' });
             return kind === 'workflow_skill'
-                ? this._captureWorkflowSkill(input)
+                ? this.store._withLock(`skill:${normalizeSkillName(input?.name)}`, () => this._captureWorkflowSkill(input))
                 : this._captureErrorLesson(input);
         });
     }
+    async manage(input) { return this._guard('manage', () => manageKnowledge(this, input)); }
+    async observeFeedback(input) { return this._guard('feedback', () => captureFeedback(this, { ...input, origin: 'user-event' })); }
+    async feedbackContext(sessionId) { return this._guard('feedback context', () => pendingFeedbackContext(this, sessionId)); }
     /** 召回知识：guide（自迭代指引）/ recall（摘要检索）/ read（按 id 读全文）。 */
     async recall(input) {
         return this._guard('recall', async () => {
@@ -315,22 +330,31 @@ export class KnowledgeService {
         const content = requireText(input?.content, 'content', MAX_SKILL_CONTENT);
         const tags = normalizeTags(input?.tags);
         const source = optionalText(input?.source, 'source', MAX_SOURCE);
+        const suppliedMetadata = validateKnowledgeMetadata({ title: input?.title ?? description.slice(0, 120), topic: input?.topic ?? tags[0] ?? '通用' });
         const overwrite = input?.overwrite === true;
         const existing = await this.store.getSkillEntry(name);
+        if (existing?.deletedAt && !overwrite)
+            throw new WfError('WF_KNOWLEDGE_CONFLICT: this skill was deleted; do not recreate it automatically. Explicit overwrite:true is required to restore it.', ERR_KNOWLEDGE_CONFLICT);
         const fileExists = await this.store.hasSkillFile(name);
-        // 索引丢失但文件带生成标记时按「生成技能」恢复，避免把上次半失败写入误判成用户文件。
-        const generatedFile = fileExists && existing === null ? await this.store.isGeneratedSkillFile(name) : false;
-        const protectedFile = fileExists && existing === null && !generatedFile;
+        const protectedFile = fileExists && existing === null;
         // 只保护「不是本组件生成」的 SKILL.md：用户手写技能不能被一次普通 capture 覆盖。
         if (protectedFile && !overwrite) {
             throw new WfError(`WF_KNOWLEDGE_CONFLICT: skill "${name}" already exists at ${this.store.skillPathOf(name)} and was not created by wf_knowledge_capture; review it first, then pass overwrite:true to replace it, or choose another name`, ERR_KNOWLEDGE_CONFLICT);
         }
         const now = new Date(this.now()).toISOString();
+        const current = fileExists ? await this.store.readSkillMarkdown(name) : '';
+        if (existing && !existing.deletedAt && fileExists && (input.expectedRevision !== (existing.revision ?? 1) || input.expectedHash !== skillHash(current))) {
+            const same = existing.description === description && (existing.whenToUse ?? '') === whenToUse &&
+                JSON.stringify(existing.tags ?? []) === JSON.stringify(tags) && current === renderSkillMarkdown(existing, content);
+            if (same) return { kind: 'workflow_skill', id: name, name, unchanged: true, revision: existing.revision ?? 1, contentHash: skillHash(current), path: existing.path };
+            throw new WfError('WF_KNOWLEDGE_CONFLICT: updating a managed skill requires expectedRevision and expectedHash from wf_knowledge_recall(action="read")', ERR_KNOWLEDGE_CONFLICT);
+        }
         const entry = {
             schemaVersion: KNOWLEDGE_SCHEMA_VERSION,
             kind: 'workflow_skill',
             name,
             description,
+            ...knowledgeMetadata(existing ?? suppliedMetadata),
             ...(whenToUse ? { whenToUse } : {}),
             tags,
             ...(source ? { source } : {}),
@@ -338,19 +362,26 @@ export class KnowledgeService {
             occurrences: (Number(existing?.occurrences) || 0) + 1,
             createdAt: existing?.createdAt ?? now,
             updatedAt: now,
+            revision: (existing?.revision ?? 0) + 1,
+            ...(input.sourceIds ? { sourceIds: normalizeIds(input.sourceIds) } : existing?.sourceIds ? { sourceIds: existing.sourceIds } : {}),
         };
-        await this.store.writeSkillMarkdown(name, renderSkillMarkdown(entry, content));
+        const markdown = renderSkillMarkdown(entry, content);
+        entry.contentHash = skillHash(markdown);
+        await this.store.writeSkillMarkdown(name, markdown);
         await this.store.putSkillEntry(entry);
         const runtime = this._installRuntimeSkill(entry, content);
         return {
             kind: 'workflow_skill',
             id: name,
             name,
+            ...knowledgeMetadata(entry),
             created: existing === null,
             updated: existing !== null,
-            recovered: generatedFile,
+            recovered: false,
             overwroteUntracked: protectedFile && overwrite,
             occurrences: entry.occurrences,
+            revision: entry.revision,
+            contentHash: entry.contentHash,
             path: entry.path,
             skillsRoot: this.store.skillsRoot,
             runtimeRegistered: runtime.registered,
@@ -367,6 +398,7 @@ export class KnowledgeService {
         const severity = parseSeverity(input?.severity);
         const tags = normalizeTags(input?.tags);
         const source = optionalText(input?.source, 'source', MAX_SOURCE);
+        const suppliedMetadata = validateKnowledgeMetadata({ title: input?.title ?? problem.slice(0, 120), topic: input?.topic ?? tags[0] ?? '通用' });
         const id = lessonIdOf(problem, rootCause);
         const now = new Date(this.now()).toISOString();
         const { lesson, created } = await this.store.updateLesson(id, (existing) => {
@@ -375,6 +407,8 @@ export class KnowledgeService {
                     schemaVersion: KNOWLEDGE_SCHEMA_VERSION,
                     id,
                     kind: 'error_lesson',
+                    ...suppliedMetadata,
+                    revision: 1,
                     problem,
                     rootCause,
                     resolution,
@@ -391,6 +425,8 @@ export class KnowledgeService {
             }
             return {
                 ...existing,
+                ...knowledgeMetadata(existing),
+                revision: (existing.revision ?? 1) + 1,
                 problem: existing.problem || problem,
                 rootCause: existing.rootCause || rootCause,
                 resolution: resolution || existing.resolution,
@@ -414,6 +450,8 @@ export class KnowledgeService {
             merged: !created,
             occurrences: lesson.occurrences,
             severity: lesson.severity,
+            ...knowledgeMetadata(lesson),
+            revision: lesson.revision ?? 1,
             path: this.store.lessonPathOf(id),
         };
     }
@@ -422,12 +460,16 @@ export class KnowledgeService {
         const query = trimText(input?.query);
         const kind = oneLine(input?.kind) ? parseKnowledgeKind(input.kind) : '';
         const limit = normalizeLimit(input?.limit);
+        const topic = oneLine(input?.topic).toLocaleLowerCase();
         const skills = kind && kind !== 'workflow_skill' ? [] : await this.store.listSkillEntries();
         const lessons = kind && kind !== 'error_lesson' ? [] : await this.store.listLessons();
+        const feedback = kind && kind !== 'user_feedback' ? [] : (await this.store.listFeedback()).filter(item => item.status === 'accepted');
         const rows = [
             ...skills.map(skillRow),
             ...lessons.map(lessonRow),
-        ];
+            ...feedback.map(entry => ({ id: entry.id, kind: entry.kind, ...knowledgeMetadata(entry), summary: entry.summary,
+                status: entry.status, updatedAt: entry.updatedAt, searchText: [knowledgeMetadata(entry).title, knowledgeMetadata(entry).topic, entry.summary, entry.text].join('\n') })),
+        ].filter(row => !topic || row.topic.toLocaleLowerCase() === topic);
         let selected;
         let source;
         if (query) {
@@ -467,31 +509,30 @@ export class KnowledgeService {
         const entries = [];
         const missing = [];
         for (const id of ids) {
+            if (id.startsWith('feedback-')) {
+                const entry = await this.store.getFeedback(id);
+                if (entry) entries.push({ ...entry, ...knowledgeMetadata(entry) }); else missing.push(id);
+                continue;
+            }
             if (id.startsWith('lesson-')) {
                 const lesson = await this.store.getLesson(id);
                 if (!lesson) {
                     missing.push(id);
                     continue;
                 }
-                entries.push({ ...lesson });
+                entries.push({ ...lesson, ...knowledgeMetadata(lesson) });
                 continue;
             }
             let entry = await this.store.getSkillEntry(id);
             if (!entry && !id.startsWith(SKILL_NAME_PREFIX)) {
                 entry = await this.store.getSkillEntry(`${SKILL_NAME_PREFIX}${id}`);
             }
-            if (!entry) {
+            if (!entry || entry.deletedAt) {
                 missing.push(id);
                 continue;
             }
-            let content = '';
-            try {
-                content = await this.store.readSkillBody(entry.name);
-            }
-            catch (error) {
-                this.logger.warn?.(`[visual-workflow] knowledge: cannot read skill file ${entry.name}: ${error?.message ?? error}`);
-            }
-            entries.push({ kind: 'workflow_skill', id: entry.name, ...entry, content });
+            const markdown = await this.store.readSkillMarkdown(entry.name);
+            entries.push({ kind: 'workflow_skill', id: entry.name, ...entry, ...knowledgeMetadata(entry), revision: entry.revision ?? 1, contentHash: skillHash(markdown), content: stripFrontmatter(markdown) });
         }
         return { action: 'read', entries, missing };
     }
@@ -574,6 +615,15 @@ export class KnowledgeService {
         if (!this.skills || typeof this.skills.register !== 'function') {
             return { registered: false, reason: 'skills service unavailable; the skill file is still written and will be discovered on the next skill refresh' };
         }
+        // 内容未变时不重复注册：重复 register 会触发技能目录变更事件，进而引起
+        // 提示词与工具列表重建；没有变化就不制造变更，避免无谓的可用性抖动。
+        const contentHash = createHash('sha256').update(JSON.stringify([
+            String(entry.description ?? ''),
+            String(entry.whenToUse ?? ''),
+            String(content ?? '').trim(),
+        ])).digest('hex');
+        if (this.runtimeDisposers.has(entry.name) && this.runtimeHashes.get(entry.name) === contentHash)
+            return { registered: true, reused: true };
         const previous = this.runtimeDisposers.get(entry.name);
         if (previous) {
             try {
@@ -594,6 +644,7 @@ export class KnowledgeService {
             });
             if (typeof dispose === 'function')
                 this.runtimeDisposers.set(entry.name, dispose);
+            this.runtimeHashes.set(entry.name, contentHash);
             return { registered: true };
         }
         catch (error) {
@@ -613,6 +664,7 @@ export class KnowledgeService {
             }
         }
         this.runtimeDisposers.clear();
+        this.runtimeHashes.clear();
         this.skills = null;
     }
 }

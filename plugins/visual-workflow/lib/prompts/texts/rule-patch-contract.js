@@ -11,12 +11,12 @@ export const PATCH_OPS_MAX = 200;
  * 被参数层错误消息逐条引用，保证「报错说的」与「目录里写的」永远一致。
  */
 export const OP_FIELD_SHAPES = {
-    create_node: "{ op:'create_node', node:{ kind:'agent'|'parent'|'start'|'end'|'pause'|'group'|'subgraph'|'proxy'|'task'|'step'|'database', id?:string, data?:{...} } }（节点字段必须写在 node 内，不得平铺到 op 上；各 kind 的 data 字段按下方“节点字段说明”；proxySourceId 是 proxy 节点顶层字段；position 不接受，系统自动布局；subgraph 的 data.graph 内含 nodes/lines，必须恰一个 start、至少一个 end）",
+    create_node: "{ op:'create_node', node:{ kind:'agent'|'parent'|'start'|'end'|'pause'|'group'|'subgraph'|'proxy'|'task'|'resource'|'step'|'database', id?:string, data?:{...} } }（节点字段必须写在 node 内，不得平铺到 op 上；各 kind 的 data 字段按下方“节点字段说明”；proxySourceId 是 proxy 节点顶层字段；position 不接受，系统自动布局；subgraph 的 data.graph 内含 nodes/lines，必须恰一个 start、至少一个 end）",
     remove_node: "{ op:'remove_node', nodeId:string, cascade?:boolean }（cascade 缺省 true：引用它的 proxy 节点一并删除；关联连线始终删除）",
     update_node_data: "{ op:'update_node_data', nodeId:string, data:{...} }（浅合并；Team 卡片更新会保留既有成员清单，成员关系仍只能经 set_group_members 维护）",
     connect: "{ op:'connect', source:string, target:string, sourceHandle?:'flow-out'|'ctx-out'|'db-out', targetHandle?:'flow-in'|'ctx-in'|'db-in', condition?:{ type:'pass'|'fail'|'content', label?:string } }（端点字段名为 source/target；省略 handle 时按 flow-out -> flow-in 补全流程通道，ctx/db 通道必须显式写 handle）",
     disconnect: "{ op:'disconnect', lineId:string } 或 { op:'disconnect', key:{ source,target,sourceHandle,targetHandle } }",
-    create_group: "{ op:'create_group', groupId:string, label?:string, collabPrompt?:string, memberIds?:string[] }（label 缺省取 groupId）",
+    create_group: "{ op:'create_group', groupId:string, label?:string, collabPrompt?:string, memberIds?:string[], dynamic?:boolean, maxMembers?:number, memberRolePrompt?:string }（label 缺省取 groupId）",
     set_group_members: "{ op:'set_group_members', groupId:string, memberIds:string[] }（memberIds 必填；省略它不会清空成员）",
 };
 /** 图结构组的全部 op 形状（一段可整体引用的文本）。 */
@@ -52,7 +52,8 @@ export const ROLE_NODE_DATA_CONTRACT = [
 export const OTHER_NODE_DATA_CONTRACT = [
     "节点字段说明（create_node.node.data / update_node_data.data；通用字段只适用于对应 kind）：",
     "- kind='task'（前置任务提示词节点）：label（节点名称）；content（任务正文，实际注入下游角色的内容）。要写任务正文必须写 data.content；label 有值不代表 content 有值。",
-    "- kind='step'（流程中的过程提示词节点）：label（节点名称）；content（过程提示词正文，注入后续角色）。它沿 flow 顺序执行，不是独立 agent。",
+    "- kind='resource'（资料节点）：label（名称）；content（文档路径或资料说明，每行可填写一个路径）。通过 ctx-out → ctx-in 连接角色、前置提示词、流程任务或其他资料节点，路径和说明随任务上下文传递，不自动读取文档内容。",
+    "- kind='step'（流程中的任务节点）：label（节点名称）；content（任务正文）。flow 端点控制顺序；使用 ctx-out → ctx-in 将正文和所连接的资料提供给角色。",
     "- kind='group'（Team 容器）：label（团队名）；collabPrompt（成员协作说明，追加到成员任务上下文）；memberIds（成员 agent 节点 id 数组）；dynamic?（是否允许运行期动态招募成员）；maxMembers?（动态团队人数上限）；memberRolePrompt?（动态成员的职责模板）；size?（{w,h}，仅卡片尺寸）。只有确需多个不同职责并行协作时才创建多个成员；回流次数由成员角色节点自己的 retryLimit 控制。",
     "- kind='database'：label（名称）；description（用途说明）；dbType='local'|'server'；dbKind='sqlite'|'mysql'|'postgresql'；localPath（本地库路径）；conn（服务器连接 {host,port,user,password,db}）；vectorSource='embedding'|'bm25'；vectorOptions?（topK, chunkSize, overlap, scoreThreshold, maxRows）。只填写与所选 dbType 相符的连接字段；不要把密钥写进提示词。",
     "- kind='start'|'end'|'pause'：只允许 data.label（阶段名称由系统锁定）；不添加 prompt/content。",

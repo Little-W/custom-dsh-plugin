@@ -21,7 +21,7 @@ export interface NodeHandleDef {
  * 模式差异（mode1/mode2）不在此矩阵体现，由 validate.ts 按 flow.mode 做额外约束
  * （如 mode1 的 start 禁用 ctx-out、mode2 的 end 启用 ctx-in）。
  *
- * 角色 ctx 出线仅传递已有产出，不建立调度依赖；流程前驱产出仍自动注入。
+ * 资料出线传递已有内容，不建立调度依赖；流程出线控制执行顺序。
  */
 export declare const NODE_HANDLES: Record<NodeKind, NodeHandleDef>;
 /**

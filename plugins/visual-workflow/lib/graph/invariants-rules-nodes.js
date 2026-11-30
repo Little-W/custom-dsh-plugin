@@ -26,6 +26,14 @@ export function ruleGroupMembers(input, dag) {
             continue;
         const label = node.data.label || node.id;
         const members = [...new Set(Array.isArray(node.data.memberIds) ? node.data.memberIds : [])];
+        if (node.data.dynamic === true) {
+            const max = Number(node.data.maxMembers ?? 4);
+            if (!Number.isSafeInteger(max) || max < 1 || members.length > max) {
+                issues.push({ code: 'groupMemberLimit', level: 'error', nodeIds: [node.id],
+                    message: `Dynamic Team "${label}" requires a positive integer maxMembers and no more than that many members (members=${members.length}, maxMembers=${max})`,
+                    suggestion: 'set a positive integer maxMembers, retain existing member identities, and queue additional tasks instead of creating members over the cap' });
+            }
+        }
         if (members.length === 0 && node.data.dynamic !== true) {
             issues.push({
                 code: 'groupNoMembers',
@@ -133,7 +141,7 @@ export function ruleCtxSource({ flow }) {
         if (!source)
             continue;
         const ok = source.kind === 'agent' || source.kind === 'parent' || source.kind === 'proxy'
-            || source.kind === 'task' || (source.kind === 'start' && flow.mode === 'mode2');
+            || source.kind === 'task' || source.kind === 'step' || source.kind === 'resource' || (source.kind === 'start' && flow.mode === 'mode2');
         if (ok)
             continue;
         issues.push({
@@ -142,7 +150,7 @@ export function ruleCtxSource({ flow }) {
             message: `context-in edge source "${line.source}" (${source.kind}) cannot provide context`,
             nodeIds: [source.id, line.target],
             lineIds: [line.id],
-            suggestion: 'a context-in edge may only come from an agent / parent / proxy / task node',
+            suggestion: 'a context-in edge may come from an agent, parent, proxy, task, step or resource node',
         });
     }
     return issues;

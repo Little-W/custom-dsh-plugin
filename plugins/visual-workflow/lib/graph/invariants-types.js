@@ -28,6 +28,7 @@ export const GRAPH_INVARIANT_CODES = [
     { code: 'orphanNode', level: 'error', description: '节点既无流程线也无上下文/数据库线（悬空节点）' },
     { code: 'conditionMissingOpposite', level: 'warning', description: '同一源+同一流程出的条件线缺少相对分支（有通过无不通或反之）' },
     { code: 'groupNoMembers', level: 'error', description: 'Team 没有成员' },
+    { code: 'groupMemberLimit', level: 'error', description: '动态团队成员上限无效或成员数量超限' },
     { code: 'groupMemberMissing', level: 'error', description: 'Team 成员 id 不在画布节点集合中' },
     { code: 'groupNoFlow', level: 'error', description: 'Team 卡片没有任何流程线' },
     // —— 补充规则（f–p） ——

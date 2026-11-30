@@ -1,5 +1,6 @@
 import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);
 import { installQueueDurability } from './queue-durability.js';
+import { previousFailure, recoverChildren, recoveryInstructions } from './child-recovery.js';
 
 // src/session-task-plan.ts
 function savedTaskPlan(events) {
@@ -4628,8 +4629,8 @@ function conversationPhase(events, running) {
   }
   return "idle";
 }
-function continuationMessage() {
-  return { id: MessageId(`continue-${randomUUID2()}`), role: "user", source: { kind: "studio-continuation", form: "resume-signal" }, content: [] };
+function continuationMessage(failure, text = "") {
+  return { id: MessageId(`continue-${randomUUID2()}`), role: "user", source: { kind: "studio-continuation", form: "resume-signal", ...(failure ? { failure } : {}) }, content: text ? [{ type: "text", text }] : [] };
 }
 async function wakeWithContinuation(agent, message) {
   if (typeof agent.runMaintenance !== "function" || typeof agent.inbox?.prepend !== "function" || typeof agent.inbox?.remove !== "function") {
@@ -4695,19 +4696,24 @@ var SessionContinuation = class {
     if (state.workflow) {
       const host = this.services.host();
       if (!host) throw new Error("\u5DE5\u4F5C\u6D41\u670D\u52A1\u672A\u5C31\u7EEA\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
-      await host.orchestrator.resumeRun({ sessionId: state.workflow.sessionId, flowId: state.workflow.flowId, fromRunId: state.workflow.runId });
+      const session = await this.services.read(state.workflow.sessionId);
+      const failure = previousFailure(session.events);
+      await host.orchestrator.resumeRun({ sessionId: state.workflow.sessionId, flowId: state.workflow.flowId, fromRunId: state.workflow.runId, ...(failure ? { continuationFailure: failure } : {}) });
     } else {
       const session = await this.services.read(state.sessionId);
-      const message = continuationMessage();
       if (session.header.origin === "subagent") {
         if (!session.header.parentSession) throw new Error("\u5B50\u667A\u80FD\u4F53\u7684\u7236\u4F1A\u8BDD\u4E0D\u53EF\u7528");
         if (!this.services.agent(session.header.parentSession)) await this.services.resolve(session.header.parentSession);
+        const message = continuationMessage(previousFailure(session.events), "继续当前尚未完成的任务，沿用本会话已有的工作结果和任务分工。");
         await this.services.continueChild(state.sessionId, session.header.parentSession, message);
       } else {
         const agent = await this.services.resolve(state.sessionId);
         if (agent.status === "running") return this.state(state.sessionId);
         const current = await this.state(state.sessionId);
         if (!current.resumable) return current;
+        const report = await recoverChildren(this.services, state.sessionId, () => continuationMessage(undefined, "继续当前尚未完成的任务，沿用本会话已有的工作结果和任务分工，并向父智能体汇报结果。"));
+        if (agent.status === "running") return this.state(state.sessionId);
+        const message = continuationMessage(previousFailure(session.events), recoveryInstructions(report));
         const parked = [...agent.inbox.nextStep, ...agent.inbox.nextTurn].find((item) => item.source.kind === "studio-continuation");
         if (parked) agent.inbox.remove(parked.id);
         await wakeWithContinuation(agent, message);
@@ -4744,6 +4750,10 @@ function createSessionContinuation(ctx, deleted) {
       const result = await controller.resolveAgent(id);
       if (!result.agent) throw new Error(result.error?.message ?? "\u65E0\u6CD5\u6062\u590D\u4F1A\u8BDD");
       return result.agent;
+    },
+    async children(id) {
+      const subagents = ctx.get("subagents");
+      return subagents ? subagents.listChildren(id, new AbortController().signal) : [];
     },
     async continueChild(id, parentId, message) {
       let subagents;
@@ -4861,6 +4871,8 @@ function apply(ctx) {
 var session_agent_loop_default = { name, Config, inject, apply };
 export {
   Config,
+  SessionContinuation,
+  continuationMessage,
   apply,
   session_agent_loop_default as default,
   inject,

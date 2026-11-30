@@ -150,6 +150,7 @@ export async function exportWorkflowBundle(store, sessionId, flowId) {
             service: {
                 name: service.name ?? service.id,
                 description: service.description ?? '',
+                ...(service.meta ? { meta: exportClone(service.meta) } : {}),
                 nodes: exportClone(service.nodes ?? []),
                 lines: exportClone(service.lines ?? []),
             },
@@ -178,6 +179,7 @@ export async function exportWorkflowBundle(store, sessionId, flowId) {
         workflow: {
             name: flow.name ?? flow.id,
             description: flow.description ?? '',
+            ...(flow.meta ? { meta: exportClone(flow.meta) } : {}),
             nodes: exportClone(flow.nodes ?? []),
             lines: exportClone(flow.lines ?? []),
         },
@@ -206,6 +208,7 @@ export async function exportFlowTemplateBundle(store, templateId) {
     const payload = {
         name: template.name ?? template.id,
         description: template.description ?? '',
+        ...(template.meta ? { meta: exportClone(template.meta) } : {}),
         nodes: exportClone(graph.nodes),
         lines: exportClone(graph.lines),
     };
@@ -290,6 +293,7 @@ export async function importWorkflowBundle(store, json, options = {}) {
         mode,
         name,
         description: String(payload.description ?? ''),
+        ...(payload.meta && typeof payload.meta === 'object' ? { meta: safeClone(payload.meta) } : {}),
         revision: 0,
         nodes: safeClone(normalizeLegacyNodes(payload.nodes ?? [])),
         lines: safeClone(payload.lines ?? []),

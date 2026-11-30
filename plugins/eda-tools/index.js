@@ -30554,6 +30554,7 @@ async function apply(ctx, config2) {
 }
 
 // src/eda/plugin.ts
+import { parseSubmittedJob, registerEdaBackgroundJob } from "./background-jobs.js";
 import { fileURLToPath } from "node:url";
 import path2 from "node:path";
 import { existsSync, readFileSync } from "node:fs";
@@ -30657,6 +30658,25 @@ async function apply2(ctx, config2) {
       concludesTurn = true;
     } };
     const value = await definition.execute(args, execution);
+    const registry = ctx.get("jobs");
+    if (registry) {
+      try {
+        const job = parseSubmittedJob(value, exec.agent.id);
+        const backgroundJobId = registerEdaBackgroundJob({
+          registry, job, owner: exec.agent.id,
+          toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
+          cancel: async () => {
+            const cancelTool = ctx.get("tools").get("mcp__eda__cancel", exec.agent);
+            if (!cancelTool) throw new Error("EDA cancellation tool is unavailable");
+            await cancelTool.execute({ jobId: job.id }, { ...execution, signal: new AbortController().signal });
+          }
+        });
+        const block = value.content.find((item) => item?.type === "text");
+        block.text = JSON.stringify({ ...job, backgroundJobId });
+      } catch (error2) {
+        value.content.push({ type: "text", text: `EDA job started but background monitoring is unavailable: ${String(error2)}. Use mcp__eda__job with the returned EDA job id.` });
+      }
+    }
     return {
       isError: false,
       value,
