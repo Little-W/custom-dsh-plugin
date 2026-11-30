@@ -1,6 +1,6 @@
 {
   "name": "@agent-studio/plugin-prompt-studio",
-  "version": "1.26.0",
+  "version": "1.26.1",
   "type": "module",
   "description": "提示词工坊：标签检索、漫画分格与插画海报版式、一键生成与导出提示词。",
   "main": "./index.js",

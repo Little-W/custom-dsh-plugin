@@ -1,4 +1,4 @@
-const typographyPattern = /(?:^|\s)Typography: (left|center|right)-aligned text(?:; font (?:style|family): ("(?:[^"\\]|\\.)*"))?\./g;
+const typographyPattern = /(?:^|\s)Typography: (left|center|right)-aligned text(?:; (vertical|horizontal) writing)?(?:; font (?:style|family): ("(?:[^"\\]|\\.)*"))?\./g;
 
 export const TEXT_STYLE_PRESETS = [
   { label: "黑体", value: "Chinese Heiti-style lettering, sans-serif Chinese characters with clean, even strokes" },
@@ -19,22 +19,24 @@ export const TEXT_STYLE_PRESETS = [
 export function textTypography(panel) {
   return {
     textAlign: ["left", "center", "right"].includes(panel?.textAlign) ? panel.textAlign : "center",
+    writingMode: panel?.writingMode === "vertical" ? "vertical" : "horizontal",
     fontFamily: typeof panel?.fontFamily === "string" ? panel.fontFamily : "",
   };
 }
 
 export function typographyDescription(panel) {
-  const { textAlign, fontFamily } = textTypography(panel);
-  return `Typography: ${textAlign}-aligned text${fontFamily ? `; font style: ${JSON.stringify(fontFamily)}` : ""}.`;
+  const { textAlign, writingMode, fontFamily } = textTypography(panel);
+  const direction = writingMode === "vertical" ? "; vertical writing" : "";
+  return `Typography: ${textAlign}-aligned text${direction}${fontFamily ? `; font style: ${JSON.stringify(fontFamily)}` : ""}.`;
 }
 
 export function extractTypography(caption) {
   let found;
-  const desc = caption.replace(typographyPattern, (match, textAlign, font) => {
+  const desc = caption.replace(typographyPattern, (match, textAlign, writingMode, font) => {
     try {
-      found = { textAlign, fontFamily: font ? JSON.parse(font) : "" };
+      found = { textAlign, writingMode: writingMode || "horizontal", fontFamily: font ? JSON.parse(font) : "" };
       return "";
     } catch { return match; }
   }).trim();
-  return { desc: desc || caption, ...(found || { textAlign: "center", fontFamily: "" }) };
+  return { desc: desc || caption, ...(found || { textAlign: "center", writingMode: "horizontal", fontFamily: "" }) };
 }

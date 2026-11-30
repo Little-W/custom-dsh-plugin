@@ -166,24 +166,26 @@ window.__ModuleLoader__.load({
 
     const TARGETS = ["MOSS", "WAI", "Pony", "Anima", "Krea"];
     const textAlignment = (panel) => ["left", "center", "right"].includes(panel.textAlign) ? panel.textAlign : "center";
+    const textWritingMode = (panel) => panel.writingMode === "vertical" ? "vertical" : "horizontal";
 
     function FittedPanelText({ panel, width, height, padding, color, placement, onSelect, wrap = false }) {
       const textRef = useRef(null);
       const availableWidth = Math.max(0.01, width - padding * 2);
       const availableHeight = Math.max(0.01, height - padding * 2);
+      const vertical = textWritingMode(panel) === "vertical";
       useLayoutEffect(() => {
         const element = textRef.current;
         if (!element) return;
         const fit = () => {
           const range = document.createRange();
           range.selectNodeContents(element);
-          let low = 0, high = availableHeight / 1.32;
+          let low = 0, high = (vertical ? availableWidth : availableHeight) / 1.32;
           for (let i = 0; i < 20; i++) {
             const size = (low + high) / 2;
             element.style.fontSize = `${size}px`;
             const box = element.getBoundingClientRect();
             const text = range.getBoundingClientRect();
-            if (element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight && text.left >= box.left - 0.05 && text.right <= box.right + 0.05 && text.bottom <= box.bottom + 0.05) low = size;
+            if (element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight && text.left >= box.left - 0.05 && text.right <= box.right + 0.05 && text.top >= box.top - 0.05 && text.bottom <= box.bottom + 0.05) low = size;
             else high = size;
           }
           element.style.fontSize = `${low}px`;
@@ -191,7 +193,7 @@ window.__ModuleLoader__.load({
         fit();
         document.fonts?.addEventListener?.("loadingdone", fit);
         return () => document.fonts?.removeEventListener?.("loadingdone", fit);
-      }, [panel.text, panel.textAlign, availableWidth, availableHeight]);
+      }, [panel.text, panel.textAlign, panel.writingMode, availableWidth, availableHeight, vertical]);
       return h("foreignObject", {
         x: panel.bbox[0] + padding, y: panel.bbox[1] + padding,
         width: availableWidth, height: availableHeight,
@@ -201,6 +203,7 @@ window.__ModuleLoader__.load({
         boxSizing: "border-box", width: "100%", height: "100%", overflow: "hidden",
         userSelect: "text", cursor: "text", color, fontSize: 0, lineHeight: 1.32,
         fontFamily: "sans-serif", textAlign: textAlignment(panel), whiteSpace: wrap ? "pre-wrap" : "pre", overflowWrap: wrap ? "anywhere" : "normal",
+        ...(vertical ? { writingMode: "vertical-rl", textOrientation: "mixed" } : {}),
       } }, panel.text));
     }
     function panelsInPaintOrder(panels, selectedId) {
@@ -1247,7 +1250,7 @@ window.__ModuleLoader__.load({
         let id;
         do { id = `${role}-${globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`}`; } while (ids.has(id));
         const sceneMode = role === "panel-separate" ? "separate" : role === "panel-overlap" ? "overlap" : undefined;
-        const panel = { id, role: sceneMode ? "panel" : role, ...(sceneMode ? { sceneMode } : {}), bbox, desc: "", ...(role === "text" ? { text: "", textAlign: "center", fontFamily: "" } : {}) };
+        const panel = { id, role: sceneMode ? "panel" : role, ...(sceneMode ? { sceneMode } : {}), bbox, desc: "", ...(role === "text" ? { text: "", textAlign: "center", writingMode: "horizontal", fontFamily: "" } : {}) };
         setLayout({ ...current, panels: [...current.panels, panel] }, true);
         setSelectedId(id);
         setPlacement(""); setPlacementBox(null);
@@ -1941,6 +1944,9 @@ window.__ModuleLoader__.load({
                         onChange: (event) => updatePanel(selected.id, { text: event.target.value }),
                        }),
                         ["text", "bubble", "caption"].includes(selected.role) ? h("div", { className: "ps-text-settings" },
+                         h("label", { className: "ps-field" }, "书写方向", h("select", {
+                           value: textWritingMode(selected), onChange: (event) => updatePanel(selected.id, { writingMode: event.target.value }),
+                         }, [["horizontal", "横排"], ["vertical", "竖排"]].map(([value, label]) => h("option", { key: value, value }, label)))),
                          h("label", { className: "ps-field" }, "文字对齐", h("select", {
                            value: textAlignment(selected), onChange: (event) => updatePanel(selected.id, { textAlign: event.target.value }),
                          }, [["left", "左对齐"], ["center", "居中"], ["right", "右对齐"]].map(([value, label]) => h("option", { key: value, value }, label)))),

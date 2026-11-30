@@ -70,26 +70,32 @@ test("常用中文字体外观预设可供选择", () => {
 
 test("文字排版在各目标生成和导出中保留，MOSS 导入可恢复", async () => {
   for (const textAlign of ["left", "center", "right"]) {
-    for (const fontFamily of ["", "Noto Sans CJK SC", '粗体霓虹字，带 "蓝色" 光晕', ...TEXT_STYLE_PRESETS.map((preset) => preset.value)]) {
-      const panel = { ...layout.panels[0], textAlign, fontFamily };
-      const request = { target: "MOSS", mode: "poster", layout: { ...layout, panels: [panel] } };
-      const result = engine.generate(request);
-      const item = JSON.parse(result.layoutPrompt).items[0];
-      assert.deepEqual(Object.keys(item).sort(), ["bbox", "caption", "label", "text"]);
-      assert.match(item.caption, new RegExp(`${textAlign}-aligned text`));
-      assert.equal(item.caption.includes("font style:"), Boolean(fontFamily));
-      assert.equal(result.layoutDraft.items[0].fontFamily, fontFamily);
-      const imported = await importLayout({ text: engine.exportPrompt(request, "moss"), width: 1024, height: 512 }, null, engine);
-      const restored = imported.state.layout.panels[0];
-      assert.equal(restored.textAlign, textAlign);
-      assert.equal(restored.fontFamily, fontFamily);
-      assert.equal(restored.desc, panel.desc);
-      assert.equal(restored.text, panel.text);
-      assert.deepEqual(restored.bbox, panel.bbox);
-      for (const target of ["WAI", "Pony", "Anima", "Krea"]) {
-        const output = engine.exportPrompt({ ...request, target }, "txt");
-        assert.ok(output.includes(`${textAlign}-aligned text`));
-        assert.equal(output.includes("font style:"), Boolean(fontFamily));
+    for (const writingMode of ["horizontal", "vertical"]) {
+      for (const fontFamily of ["", "Noto Sans CJK SC", '粗体霓虹字，带 "蓝色" 光晕', ...TEXT_STYLE_PRESETS.map((preset) => preset.value)]) {
+        const panel = { ...layout.panels[0], textAlign, writingMode, fontFamily };
+        const request = { target: "MOSS", mode: "poster", layout: { ...layout, panels: [panel] } };
+        const result = engine.generate(request);
+        const item = JSON.parse(result.layoutPrompt).items[0];
+        assert.deepEqual(Object.keys(item).sort(), ["bbox", "caption", "label", "text"]);
+        assert.match(item.caption, new RegExp(`${textAlign}-aligned text`));
+        assert.equal(item.caption.includes("vertical writing"), writingMode === "vertical");
+        assert.equal(item.caption.includes("font style:"), Boolean(fontFamily));
+        assert.equal(result.layoutDraft.items[0].writingMode, writingMode);
+        assert.equal(result.layoutDraft.items[0].fontFamily, fontFamily);
+        const imported = await importLayout({ text: engine.exportPrompt(request, "moss"), width: 1024, height: 512 }, null, engine);
+        const restored = imported.state.layout.panels[0];
+        assert.equal(restored.textAlign, textAlign);
+        assert.equal(restored.writingMode, writingMode);
+        assert.equal(restored.fontFamily, fontFamily);
+        assert.equal(restored.desc, panel.desc);
+        assert.equal(restored.text, panel.text);
+        assert.deepEqual(restored.bbox, panel.bbox);
+        for (const target of ["WAI", "Pony", "Anima", "Krea"]) {
+          const output = engine.exportPrompt({ ...request, target }, "txt");
+          assert.ok(output.includes(`${textAlign}-aligned text`));
+          assert.equal(output.includes("vertical writing"), writingMode === "vertical");
+          assert.equal(output.includes("font style:"), Boolean(fontFamily));
+        }
       }
     }
   }
@@ -97,7 +103,7 @@ test("文字排版在各目标生成和导出中保留，MOSS 导入可恢复", 
 
 test("旧版字体描述能够恢复并保留原有值", () => {
   assert.deepEqual(extractTypography('标题 Typography: right-aligned text; font family: "Noto Sans CJK SC".'), {
-    desc: "标题", textAlign: "right", fontFamily: "Noto Sans CJK SC",
+    desc: "标题", textAlign: "right", writingMode: "horizontal", fontFamily: "Noto Sans CJK SC",
   });
 });
 
@@ -105,14 +111,16 @@ test("旧文字项目使用居中和默认字体", async () => {
   const result = engine.generate({ target: "MOSS", mode: "poster", layout: { ...layout, panels: [layout.panels[0]] } });
   const imported = await importLayout({ text: result.layoutPrompt, width: 1024, height: 512 }, null, engine);
   assert.equal(imported.state.layout.panels[0].textAlign, "center");
+  assert.equal(imported.state.layout.panels[0].writingMode, "horizontal");
   assert.equal(imported.state.layout.panels[0].fontFamily, "");
 });
 
 test("漫画生成的文字排版可重新导入", async () => {
-  const panel = { ...layout.panels[0], textAlign: "right", fontFamily: "Noto Sans" };
+  const panel = { ...layout.panels[0], textAlign: "right", writingMode: "vertical", fontFamily: "Noto Sans" };
   const result = engine.generate({ target: "MOSS", mode: "layout", projectMode: "manga", layout: { ...layout, panels: [panel] } });
   const imported = await importLayout({ text: result.layoutPrompt, width: 1024, height: 512 }, null, engine);
   assert.equal(imported.state.layout.panels[0].textAlign, "right");
+  assert.equal(imported.state.layout.panels[0].writingMode, "vertical");
   assert.equal(imported.state.layout.panels[0].fontFamily, "Noto Sans");
   assert.deepEqual(imported.state.layout.panels[0].bbox, panel.bbox);
 });
