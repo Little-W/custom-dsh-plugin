@@ -10160,7 +10160,7 @@ window.__ModuleLoader__.load({
 				screenToWorld
 			]);
 			const beginPan = (0, react.useCallback)((event) => {
-				if (event.button !== void 0 && event.button !== 0) return;
+				if (event.button !== void 0 && event.button !== 0 && event.button !== 1) return;
 				setPanning({
 					startX: event.clientX,
 					startY: event.clientY,
@@ -10715,6 +10715,12 @@ window.__ModuleLoader__.load({
 						"data-routing": isRouting ? "pending" : "ready",
 						ref: rootRef,
 						onPointerDownCapture: (event) => {
+							if (event.button === 1 && !event.target.closest?.(".wf-node-toolbar, .wf-anchor-menu, .wf-edge-toolbar, button, input, textarea, select, [contenteditable=true]")) {
+								event.preventDefault();
+								beginPan(event);
+								event.stopPropagation();
+								return;
+							}
 							if (!event.target.closest?.(".wf-anchor-menu, .wf-node-toolbar")) setAnchorMenu(null);
 						},
 						onPointerDown: (event) => {
@@ -13137,6 +13143,20 @@ window.__ModuleLoader__.load({
 			});
 		}
 		// src/client/components/sidebar/NodePalette.tsx
+		const NODE_KIND_ICONS = {
+			parent: "父",
+			agent: "◆",
+			proxy: "↗",
+			task: "≡",
+			step: "⇢",
+			resource: "▤",
+			database: "▦",
+			group: "☷",
+			subgraph: "▣",
+			start: "▶",
+			end: "■",
+			pause: "Ⅱ"
+		};
 		function NodePalette({ copy, nodes, kinds, references = false, query = "", disabled, onPlace, onBeginDrag }) {
 			const [referencesOpen, setReferencesOpen] = (0, react.useState)(false);
 			const roles = nodes.filter((node) => node.kind === "agent" || node.kind === "parent");
@@ -13144,7 +13164,7 @@ window.__ModuleLoader__.load({
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: "wf-node-palette",
 				children: [
-					kinds.filter((kind) => matches(copy.nodeKinds[kind])).map((kind) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					kinds.filter((kind) => matches(copy.nodeKinds[kind])).map((kind) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 						type: "button",
 						className: "wf-docitem",
 						"data-basic-node-kind": kind,
@@ -13158,7 +13178,20 @@ window.__ModuleLoader__.load({
 							onClick: () => onPlace(kind),
 							onDrop: (position) => onPlace(kind, position)
 						}),
-						children: copy.nodeKinds[kind]
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "wf-docitem__icon wf-node-palette__icon",
+								"aria-hidden": true,
+								children: NODE_KIND_ICONS[kind] ?? "●"
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "wf-docitem__texts",
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "wf-docitem__label",
+									children: copy.nodeKinds[kind]
+								})
+							})
+						]
 					}, kind)),
 					references && (matches(copy.nodeReference) || roles.some((node) => matches(String(node.data.label || node.id)))) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 						type: "button",
@@ -13167,7 +13200,20 @@ window.__ModuleLoader__.load({
 						title: !roles.length ? copy.referenceRequiresRole : copy.nodeReference,
 						"aria-expanded": referencesOpen,
 						onClick: () => setReferencesOpen(!referencesOpen),
-						children: copy.nodeReference
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "wf-docitem__icon wf-node-palette__icon",
+								"aria-hidden": true,
+								children: NODE_KIND_ICONS.proxy
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "wf-docitem__texts",
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "wf-docitem__label",
+									children: copy.nodeReference
+								})
+							})
+						]
 					}) : null,
 					references && referencesOpen ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 						className: "wf-node-palette__references",
@@ -13193,7 +13239,20 @@ window.__ModuleLoader__.load({
 									setReferencesOpen(false);
 								}
 							}),
-							children: String(node.data.label || node.id)
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "wf-docitem__icon wf-node-palette__icon",
+									"aria-hidden": true,
+									children: NODE_KIND_ICONS.proxy
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "wf-docitem__texts",
+									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: "wf-docitem__label",
+										children: String(node.data.label || node.id)
+									})
+								})
+							]
 						}) }, node.id))
 					}) : null
 				]
@@ -13295,13 +13354,13 @@ window.__ModuleLoader__.load({
 						title: t.assetActiveSection,
 						plus: false,
 						emptyText: t.assetEmptyHint,
-						cards: (assets.workflows ?? []).filter((item) => hit(item.name, item.description)).map((item) => card(item.assetId, "flowAsset", item.assetId, "▦", String(item.name ?? ""), item.description ? truncate(item.description, 60) : `v${item.versionId}`, {
+						cards: (assets.workflows ?? []).filter((item) => hit(item.name, item.description)).map((item) => card(item.assetId, "flowAsset", item.assetId, "▰", String(item.name ?? ""), item.description ? truncate(item.description, 60) : `v${item.versionId}`, {
 							label: String(item.name ?? ""),
 							onClick: () => onSelectFlowAsset?.(item.assetId),
 							onDrop: () => onSelectFlowAsset?.(item.assetId)
 						}))
 					});
-					sections.push(historySection(ASSET_HISTORY_SECTIONS.workflow, t.assetHistorySection, t.assetHistoryEmpty, (assets.retiredWorkflows ?? []).filter((item) => hit(item.name, item.description)).map((item) => card(item.assetId, "flowAsset", item.assetId, "▦", String(item.name ?? ""), item.description ? truncate(item.description, 60) : `v${item.versionId}`, {
+					sections.push(historySection(ASSET_HISTORY_SECTIONS.workflow, t.assetHistorySection, t.assetHistoryEmpty, (assets.retiredWorkflows ?? []).filter((item) => hit(item.name, item.description)).map((item) => card(item.assetId, "flowAsset", item.assetId, "▰", String(item.name ?? ""), item.description ? truncate(item.description, 60) : `v${item.versionId}`, {
 						label: String(item.name ?? ""),
 						onClick: () => onSelectFlowAsset?.(item.assetId)
 					}))));
@@ -13311,7 +13370,7 @@ window.__ModuleLoader__.load({
 						title: t.assetActiveSection,
 						plus: false,
 						emptyText: t.assetEmptyHint,
-						cards: (assets.roles ?? []).filter((item) => item.roleAssetType !== "inline").filter((item) => hit(item.name, item.summary)).map((item) => card(item.assetId, "roleAsset", item.assetId, "◆", String(item.name ?? ""), item.kind === "parent" ? t.parentAgent : String(t.roleAssetType[item.roleAssetType] || `v${item.versionId}`), {
+						cards: (assets.roles ?? []).filter((item) => item.roleAssetType !== "inline").filter((item) => hit(item.name, item.summary)).map((item) => card(item.assetId, "roleAsset", item.assetId, item.kind === "parent" ? "父" : "◆", String(item.name ?? ""), item.kind === "parent" ? t.parentAgent : String(t.roleAssetType[item.roleAssetType] || `v${item.versionId}`), {
 							label: String(item.name ?? ""),
 							onClick: () => onOpenRoleAsset?.(item.assetId),
 							onDrop: (position) => onPlaceRoleAsset?.(item.assetId, position ?? {
@@ -13320,7 +13379,7 @@ window.__ModuleLoader__.load({
 							})
 						}))
 					});
-					sections.push(historySection(ASSET_HISTORY_SECTIONS.role, t.assetHistorySection, t.assetHistoryEmpty, (assets.retiredRoles ?? []).filter((item) => hit(item.name, item.summary)).map((item) => card(item.assetId, "roleAsset", item.assetId, "◆", String(item.name ?? ""), item.kind === "parent" ? t.parentAgent : String(t.roleAssetType[item.roleAssetType] || `v${item.versionId}`), {
+					sections.push(historySection(ASSET_HISTORY_SECTIONS.role, t.assetHistorySection, t.assetHistoryEmpty, (assets.retiredRoles ?? []).filter((item) => hit(item.name, item.summary)).map((item) => card(item.assetId, "roleAsset", item.assetId, item.kind === "parent" ? "父" : "◆", String(item.name ?? ""), item.kind === "parent" ? t.parentAgent : String(t.roleAssetType[item.roleAssetType] || `v${item.versionId}`), {
 						label: String(item.name ?? ""),
 						onClick: () => onOpenRoleAsset?.(item.assetId)
 					}))));
@@ -13361,7 +13420,7 @@ window.__ModuleLoader__.load({
 					title: t.flowInstances,
 					plus: false,
 					emptyText: t.libEmptyTemplates,
-					cards: (workflows ?? []).filter((item) => hit(item.name, item.description)).map((item) => card(item.id, "workflow", item.id, "▦", String(item.name ?? ""), item.description ? truncate(item.description, 60) : `${item.nodes?.length ?? 0} ${t.nodes}`, {
+					cards: (workflows ?? []).filter((item) => hit(item.name, item.description)).map((item) => card(item.id, "workflow", item.id, "◉", String(item.name ?? ""), item.description ? truncate(item.description, 60) : `${item.nodes?.length ?? 0} ${t.nodes}`, {
 						label: String(item.name ?? ""),
 						onClick: () => onSelectWorkflow(item.id),
 						onDrop: () => onSelectWorkflow(item.id)
@@ -13373,7 +13432,7 @@ window.__ModuleLoader__.load({
 					plus: true,
 					plusKind: "flowTemplate",
 					emptyText: t.libEmptyTemplates,
-					cards: (flowTemplates ?? []).filter((item) => hit(item.name, item.description)).map((item) => card(item.id, "workflowTemplate", item.id, "▦", String(item.name ?? ""), item.description ? truncate(item.description, 60) : `${item.nodes?.length ?? 0} ${t.nodes}`, {
+					cards: (flowTemplates ?? []).filter((item) => hit(item.name, item.description)).map((item) => card(item.id, "workflowTemplate", item.id, "◇", String(item.name ?? ""), item.description ? truncate(item.description, 60) : `${item.nodes?.length ?? 0} ${t.nodes}`, {
 						label: String(item.name ?? ""),
 						onClick: () => onSelectFlowTemplate(item.id),
 						onDrop: () => onSelectFlowTemplate(item.id)
@@ -13399,7 +13458,7 @@ window.__ModuleLoader__.load({
 					title: t.roleTemplates,
 					plus: true,
 					emptyText: t.libEmptyTemplates,
-					cards: (roleTemplates ?? []).filter((item) => hit(item.name, item.systemPrompt)).map((item) => card(item.id, "role", item.id, "◆", String(item.name ?? ""), roleSubline(item), {
+					cards: (roleTemplates ?? []).filter((item) => hit(item.name, item.systemPrompt)).map((item) => card(item.id, "role", item.id, "♟", String(item.name ?? ""), roleSubline(item), {
 						label: String(item.name ?? ""),
 						onClick: () => onSelectLib("role", item.id),
 						onDrop: (position) => onPlaceTemplate("role", item.id, position ?? {
@@ -13419,7 +13478,7 @@ window.__ModuleLoader__.load({
 					plus: true,
 					plusKind: "task",
 					emptyText: t.libEmptyTemplates,
-					cards: (taskTemplates ?? []).filter((item) => hit(item.name, item.content)).map((item) => card(item.id, "task", item.id, "▤", String(item.name ?? ""), taskSubline(item), {
+					cards: (taskTemplates ?? []).filter((item) => hit(item.name, item.content)).map((item) => card(item.id, "task", item.id, "≡", String(item.name ?? ""), taskSubline(item), {
 						label: String(item.name ?? ""),
 						onClick: () => onSelectLib("task", item.id),
 						onDrop: (position) => onPlaceTemplate("task", item.id, position ?? {
@@ -13434,7 +13493,7 @@ window.__ModuleLoader__.load({
 					plus: true,
 					plusKind: "database",
 					emptyText: t.libEmptyTemplates,
-					cards: (databaseTemplates ?? []).filter((item) => hit(item.name, item.description)).map((item) => card(item.id, "database", item.id, "▦", String(item.name ?? ""), truncate(String(item.description ?? ""), 60), {
+					cards: (databaseTemplates ?? []).filter((item) => hit(item.name, item.description)).map((item) => card(item.id, "database", item.id, "▥", String(item.name ?? ""), truncate(String(item.description ?? ""), 60), {
 						label: String(item.name ?? ""),
 						onClick: () => onSelectLib("database", item.id),
 						onDrop: (position) => onPlaceTemplate("database", item.id, position ?? {
@@ -13464,7 +13523,7 @@ window.__ModuleLoader__.load({
 					plus: true,
 					plusKind: "group",
 					emptyText: t.libEmptyTemplates,
-					cards: (groupTemplates ?? []).filter((item) => hit(item.name, item.collabPrompt)).map((item) => card(item.id, "groupTemplate", item.id, "☰", String(item.name ?? ""), truncate(String(item.collabPrompt ?? ""), 60), {
+					cards: (groupTemplates ?? []).filter((item) => hit(item.name, item.collabPrompt)).map((item) => card(item.id, "groupTemplate", item.id, "☷", String(item.name ?? ""), truncate(String(item.collabPrompt ?? ""), 60), {
 						label: String(item.name ?? ""),
 						onClick: () => onSelectLib("groupTemplate", item.id),
 						onDrop: (position) => onPlaceGroupFromTemplate(item.id, position ?? {
@@ -20624,12 +20683,13 @@ g.is-locked .wf-graph__edge-hit {
 .wf-drawing-options small { flex-basis: 100%; }
 .wf-node-palette { display: flex; flex-direction: column; gap: 5px; }
 .wf-node-palette:empty { display: none; }
-.wf-node-palette > button { display: block; flex-shrink: 0; min-height: 36px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; border-color: var(--wf-border); cursor: grab; }
+.wf-node-palette > .wf-docitem { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 9px; align-items: center; flex-shrink: 0; min-height: 46px; padding: 7px; overflow: hidden; white-space: normal; text-align: left; border-color: var(--wf-border); cursor: grab; }
 .wf-node-palette button:disabled { opacity: .35; cursor: not-allowed; }
 .wf-node-palette__references { display: block; flex: none; list-style: none; margin: 0; padding: 0; max-height: 216px; overflow-y: auto; overscroll-behavior: contain; }
 .wf-node-palette__references li { display: block; margin: 0 0 5px; padding: 0; }
 .wf-node-palette__references li:last-child { margin-bottom: 0; }
-.wf-node-palette__references button { display: block; width: 100%; min-height: 36px; padding: 8px 10px; line-height: 1.4; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--wf-border); border-radius: 8px; background: var(--wf-layer); color: var(--wf-ink); cursor: grab; }
+.wf-node-palette__references button { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 9px; align-items: center; width: 100%; min-height: 46px; padding: 7px; line-height: 1.4; text-align: left; overflow: hidden; border: 1px solid var(--wf-border); border-radius: 10px; background: transparent; color: var(--wf-ink); cursor: grab; touch-action: none; }
+.wf-node-palette__references button:hover { background: var(--wf-layer-2); }
 .wf-anchor-menu { position: absolute; z-index: 14; padding: 5px; border: 1px solid var(--wf-border-strong); border-radius: 10px; background: var(--wf-layer); box-shadow: 0 8px 24px color-mix(in srgb, var(--wf-ink) 14%, transparent); }
 .wf-anchor-menu button { border: 0; padding: 7px 14px; border-radius: 6px; background: var(--wf-layer); color: var(--wf-ink); font: inherit; cursor: pointer; }
 .wf-anchor-menu button:hover { background: var(--wf-layer-2); }
