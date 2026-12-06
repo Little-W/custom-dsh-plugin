@@ -7,6 +7,7 @@ import { createEngine } from "../lib/engine.js";
 import { createProjectStore } from "../lib/projects.js";
 import { compileManga } from "../lib/manga-layout.js";
 import { polishLayout } from "../lib/layout-polish.js";
+import { importLayout } from "../lib/layout-import.js";
 
 const engine = createEngine(new URL("../data/", import.meta.url).pathname);
 const source = JSON.parse(fs.readFileSync(new URL("../data/arona-example.json", import.meta.url), "utf8"));
@@ -30,6 +31,11 @@ test("漫画模型使用原节点说明和技能并保留真实槽位及文字",
   let response = `已按原意整理。\n\n\`\`\`json\n${JSON.stringify(source.prompt)}\n\`\`\``;
   let submitted;
   const settings = { get: () => ({ polish: { type: "default" } }), prepare: async () => ({ config: {}, async *stream(options) {
+    if (options.messages[0].content[0].text.includes("<original>\n")) {
+      yield { type: "text-delta", text: JSON.stringify({ additions: [], omissions: [] }) };
+      yield { type: "finish", reason: { kind: "stop" } };
+      return;
+    }
     submitted = options.messages[0].content;
     yield { type: "text-delta", text: response };
     yield { type: "finish", reason: { kind: "stop" } };
@@ -80,6 +86,11 @@ test("自由编辑的漫画方框使用实际坐标生成槽位", async () => {
   const custom = { target: "MOSS", mode: "layout", projectMode: "manga", layout };
   let given;
   const settings = { get: () => ({ polish: { type: "default" } }), prepare: async () => ({ config: {}, async *stream(options) {
+    if (options.messages[0].content[0].text.includes("<original>\n")) {
+      yield { type: "text-delta", text: JSON.stringify({ additions: [], omissions: [] }) };
+      yield { type: "finish", reason: { kind: "stop" } };
+      return;
+    }
     given = JSON.parse(options.messages[0].content[0].text.match(/<project>\n([\s\S]*?)\n<\/project>/)[1]);
     const items = given.items.map((item) => ({ ...item, caption: `Detailed ${item.caption}` }));
     yield { type: "text-delta", text: JSON.stringify({ summary: { caption: "A two-panel color comic" }, items }) };
@@ -93,6 +104,62 @@ test("自由编辑的漫画方框使用实际坐标生成槽位", async () => {
   assert.equal(compiled.items[3].text, "  原文\n台词  ");
   assert.equal(given.items[0].slot, "F");
   assert.equal(given.items[1].slot, "F");
+});
+
+test("漫画润色独立核查新增和遗漏，并在核查不可用时拒绝", async () => {
+  let check = JSON.stringify({ additions: [], omissions: [] });
+  let polished = structuredClone(source.prompt);
+  let calls = 0;
+  const settings = { get: () => ({ polish: {} }), prepare: async () => ({ config: {}, async *stream(options) {
+    calls++;
+    const checking = options.messages[0].content[0].text.includes("<original>\n");
+    if (checking && check instanceof Error) throw check;
+    yield { type: "text-delta", text: checking ? check : JSON.stringify(polished) };
+    yield { type: "finish", reason: { kind: "stop" } };
+  } }) };
+  await polishLayout({ confirm: true, request }, engine, settings);
+  assert.equal(calls, 2);
+  polished.items[8].caption = "A character wears a blue jacket.";
+  for (const [answer, message, status] of [
+    [JSON.stringify({ additions: ["a blue jacket"], omissions: [] }), /新增.*blue jacket/, 422],
+    [JSON.stringify({ additions: [], omissions: ["red scarf"] }), /遗漏.*red scarf/, 422],
+    ["{}", /格式/, 422],
+    [new Error("unavailable"), /核查模型不可用/, 502],
+  ]) {
+    check = answer;
+    await assert.rejects(() => polishLayout({ confirm: true, request }, engine, settings), { status, message });
+  }
+});
+
+test("漫画润色翻译字体描述并保留可导入的字体和文字", async () => {
+  const custom = { target: "MOSS", mode: "layout", projectMode: "manga", layout: { width: 1024, height: 1024, panels: [
+    { id: "t", role: "text", bbox: [40, 80, 400, 240], desc: "Speech bubble", text: "  原文\n台词  ", textAlign: "right", writingMode: "vertical", fontFamily: '黑体 "标题"' },
+  ] } };
+  let fontStyle = "bold Chinese sans-serif lettering";
+  const settings = { get: () => ({ polish: {} }), prepare: async () => ({ async *stream(options) {
+    if (options.messages[0].content[0].text.includes("<original>\n")) {
+      yield { type: "text-delta", text: JSON.stringify({ additions: [], omissions: [] }) };
+      yield { type: "finish", reason: { kind: "stop" } };
+      return;
+    }
+    const input = JSON.parse(options.messages[0].content[0].text.match(/<project>\n([\s\S]*?)\n<\/project>/)[1]);
+    const item = { ...input.items[0], caption: "A speech bubble", fontStyle };
+    yield { type: "text-delta", text: JSON.stringify({ summary: { caption: "A comic page" }, items: [item] }) };
+    yield { type: "finish", reason: { kind: "stop" } };
+  } }) };
+  const result = await polishLayout({ confirm: true, request: custom }, engine, settings);
+  const item = JSON.parse(result.layoutPrompt).items[0];
+  assert.equal(item.text, "  原文\n台词  ");
+  assert.match(item.caption, /bold Chinese sans-serif lettering/);
+  assert.doesNotMatch(item.caption, /黑体/);
+  assert.doesNotMatch(item.caption, /original font:|\\u[0-9a-f]{4}/i);
+  const imported = await importLayout({ text: result.layoutPrompt, width: 1024, height: 1024 }, null, engine);
+  assert.equal(imported.state.layout.panels[0].fontFamily, "bold Chinese sans-serif lettering");
+  assert.equal(imported.state.layout.panels[0].text, item.text);
+  fontStyle = "中文字体";
+  await assert.rejects(() => polishLayout({ confirm: true, request: custom }, engine, settings), { status: 422 });
+  fontStyle = undefined;
+  await assert.rejects(() => polishLayout({ confirm: true, request: custom }, engine, settings), { status: 422 });
 });
 
 test("在参考版式中新建分格时保留原版式并增加分格", () => {

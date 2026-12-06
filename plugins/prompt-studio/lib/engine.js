@@ -224,6 +224,7 @@ export function createEngine(dataDir) {
   function naturalCharacterName(tag) {
     const words = (value) => value.replaceAll("_", " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
     const match = tag.en.match(/^(.+)_\(([^()]*)\)$/);
+    if (tag.en.toLowerCase() === "violet_evergarden") return "Violet Evergarden from Violet Evergarden";
     return match ? `${words(match[1])} from ${words(match[2])}` : words(tag.en);
   }
 
@@ -448,6 +449,8 @@ export function createEngine(dataDir) {
       const hint = String(panelHints[index] || "").trim();
       const base = hint || String(entry.desc || "").trim();
       let itemCaption = base;
+      let characterIdentity = null;
+      let identityPrefix = "";
       if (label === "character" && !(manga && entry.sourcePanel && entry.sourceSlot)) {
         const identified = mentionedCharacters(base);
         const matching = normalized.filter((character) => {
@@ -464,7 +467,9 @@ export function createEngine(dataDir) {
         });
         const identity = identified.length === 1 ? identified[0] : identified.length === 0 && matching.length === 1 ? exactCharacter(matching[0].en || matching[0].name) : null;
         if (identity) {
+          characterIdentity = identity.en;
           const natural = naturalCharacterName(identity);
+          identityPrefix = `${natural}, ${identity.en}`;
           const additions = [];
           if (!base.toLowerCase().includes(natural.toLowerCase())) additions.push(natural);
           if (!hasEnglishToken(base, identity.en)) additions.push(identity.en);
@@ -484,6 +489,7 @@ export function createEngine(dataDir) {
         caption: itemCaption || base || "画面元素。",
         bbox: entry.bbox.map(Number),
       };
+      if (identityPrefix) item.identityPrefix = identityPrefix;
       if (semantics) item.sceneMode = semantics;
       if (label === "text") {
         item.text = String(texts[entry.id] ?? entry.text ?? "");
@@ -492,7 +498,8 @@ export function createEngine(dataDir) {
       } else if (typeof entry.text === "string" && entry.text.trim()) {
         item.text = entry.text;
       }
-      if (Array.isArray(entry.tags)) item.tags = entry.tags;
+      const itemTags = Array.isArray(entry.tags) ? entry.tags : [];
+      if (itemTags.length || characterIdentity) item.tags = unique([...itemTags, ...(characterIdentity ? [characterIdentity] : [])]);
       if (Array.isArray(entry.palette)) item.palette = entry.palette;
       items.push(item);
     }

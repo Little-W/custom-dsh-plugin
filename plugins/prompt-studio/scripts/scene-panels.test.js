@@ -118,6 +118,7 @@ test("scene mode validation and overlap warning apply only to explicit separate 
 test("manga LLM cannot erase or alter scene semantics", async () => {
   let input, mutation = false;
   const settings = { get: () => ({ polish: {} }), prepare: async () => ({ config: {}, async *stream(options) {
+    if (options.messages[0].content[0].text.includes("<original>\n")) { yield { type: "text-delta", text: '{"additions":[],"omissions":[]}' }; yield { type: "finish", reason: { kind: "stop" } }; return; }
     input = JSON.parse(options.messages[0].content[0].text.match(/<project>\n([\s\S]*?)\n<\/project>/)[1]);
     const items = input.items.map(({ sceneMode, ...item }) => ({ ...item, caption: `Detailed ${item.caption}` }));
     if (mutation) items[0].sceneMode = "overlap";
@@ -138,6 +139,7 @@ test("manga LLM cannot erase or alter scene semantics", async () => {
 test("non-manga LLM retains scene semantics for all text targets", async () => {
   let input;
   const settings = { get: () => ({ polish: {} }), prepare: async () => ({ config: {}, async *stream(options) {
+    if (options.messages[0].content[0].text.includes("<original>\n")) { yield { type: "text-delta", text: '{"additions":[],"omissions":[]}' }; yield { type: "finish", reason: { kind: "stop" } }; return; }
     input = JSON.parse(options.messages[0].content[0].text.match(/<input>\n([\s\S]*?)\n<\/input>/)[1]);
     yield { type: "text-delta", text: JSON.stringify({ summary: "Two distinct weather scenes", panels: input.panels.map((panel) => ({ id: panel.id, caption: `Detailed ${panel.caption}` })) }) };
     yield { type: "finish", reason: { kind: "stop" } };
@@ -168,6 +170,7 @@ test("MOSS illustration retains explicit scene separation in model and direct ou
     fs.writeFileSync(path.join(root, "references", "moss-pages.md"), "Reference");
     const skills = { get: async () => ({ content: "Guidance", resourceBase: { kind: "directory", path: root } }) };
     const settings = { get: () => ({ polish: {} }), prepare: async () => ({ config: {}, async *stream(options) {
+      if (options.messages[0].content[0].text.includes("<original>\n")) { yield { type: "text-delta", text: '{"additions":[],"omissions":[]}' }; yield { type: "finish", reason: { kind: "stop" } }; return; }
       const input = JSON.parse(options.messages[0].content[0].text.match(/<input>\n([\s\S]*?)\n<\/input>/)[1]);
       yield { type: "text-delta", text: JSON.stringify({ summary: "One continuous rainy city", panels: input.panels.map((panel) => ({ id: panel.id, caption: panel.caption })) }) };
       yield { type: "finish", reason: { kind: "stop" } };

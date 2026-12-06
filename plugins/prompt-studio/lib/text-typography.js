@@ -1,4 +1,4 @@
-const typographyPattern = /(?:^|\s)Typography: (left|center|right)-aligned text(?:; (vertical|horizontal) writing)?(?:; font (?:style|family): ("(?:[^"\\]|\\.)*"))?\./g;
+const typographyPattern = /(?:^|\s)Typography: (left|center|right)-aligned text(?:; (vertical|horizontal) writing)?(?:; font (?:style|family): ("(?:[^"\\]|\\.)*"))?(?:; original font: ("(?:[^"\\]|\\.)*"))?\./g;
 
 export const TEXT_STYLE_PRESETS = [
   { label: "黑体", value: "Chinese Heiti-style lettering, sans-serif Chinese characters with clean, even strokes" },
@@ -24,17 +24,18 @@ export function textTypography(panel) {
   };
 }
 
-export function typographyDescription(panel) {
+export function typographyDescription(panel, fontStyle) {
   const { textAlign, writingMode, fontFamily } = textTypography(panel);
   const direction = writingMode === "vertical" ? "; vertical writing" : "";
-  return `Typography: ${textAlign}-aligned text${direction}${fontFamily ? `; font style: ${JSON.stringify(fontFamily)}` : ""}.`;
+  const font = fontStyle !== undefined ? fontStyle : fontFamily;
+  return `Typography: ${textAlign}-aligned text${direction}${font ? `; font style: ${JSON.stringify(font)}` : ""}.`;
 }
 
 export function extractTypography(caption) {
   let found;
-  const desc = caption.replace(typographyPattern, (match, textAlign, writingMode, font) => {
+  const desc = caption.replace(typographyPattern, (match, textAlign, writingMode, font, original) => {
     try {
-      found = { textAlign, writingMode: writingMode || "horizontal", fontFamily: font ? JSON.parse(font) : "" };
+      found = { textAlign, writingMode: writingMode || "horizontal", fontFamily: original ? JSON.parse(original) : font ? JSON.parse(font) : "" };
       return "";
     } catch { return match; }
   }).trim();

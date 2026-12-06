@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createEngine } from "../lib/engine.js";
+import { polishLayout } from "../lib/layout-polish.js";
 
 const data = path.join(path.dirname(fileURLToPath(import.meta.url)), "../data");
 const engine = createEngine(data);
@@ -40,6 +41,31 @@ test("binds selected characters by description and never by item order", () => {
   assert.doesNotMatch(captions[2], /second detail/);
   assert.match(captions[3], /Arona from Blue Archive/);
   assert.equal((captions[3].match(/arona_\(blue_archive\)/g) || []).length, 1);
+});
+
+test("stores a recognized character tag independently of its caption", () => {
+  const result = engine.generate({ target: "MOSS", mode: "layout", layout: layout(["薇尔莉特violet_evergarden望向天空", "未知人物"]) });
+  const compiled = items(result);
+  assert.deepEqual(compiled[0].tags, ["violet_evergarden"]);
+  assert.equal(compiled[1].tags, undefined);
+  assert.deepEqual(result.layoutDraft.items[0].tags, ["violet_evergarden"]);
+});
+
+test("keeps character tags when the language model omits them", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "identity-polish-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "references"));
+  fs.writeFileSync(path.join(dir, "references", "moss-pages.md"), "Layout reference");
+  const skills = { get: async () => ({ content: "Prompt guidance", resourceBase: { kind: "directory", path: dir } }) };
+  const settings = { get: () => ({ polish: {} }), prepare: async () => ({ config: {}, async *stream(options) {
+    yield { type: "text-delta", text: options.messages[0].content[0].text.includes("<original>\n") ? '{"additions":[],"omissions":[]}' : JSON.stringify({ summary: "A train at sunset", panels: [{ id: "0", caption: "A woman looks at the sky." }] }) };
+    yield { type: "finish", reason: { kind: "stop" } };
+  } }) };
+  const request = { target: "MOSS", mode: "layout", layout: layout(["薇尔莉特violet_evergarden望向天空"]) };
+  const result = await polishLayout({ confirm: true, request }, engine, settings, skills);
+  const item = items(result)[0];
+  assert.deepEqual(item.tags, ["violet_evergarden"]);
+  assert.equal(item.caption, "Violet Evergarden from Violet Evergarden, violet_evergarden. A woman looks at the sky.");
 });
 
 test("resolves unique Chinese names and English keys for other models", () => {
