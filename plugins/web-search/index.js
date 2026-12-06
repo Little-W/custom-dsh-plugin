@@ -1,3 +1,5 @@
+import { NativeFetchProvider } from './native-fetch.js';
+import { parseExaRichResults, parseTavilyRichResults, mergeRichSources, richSearchContent } from './rich-search.js';
 import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);
 
 // ../../node_modules/.pnpm/@deepseek-ai+cosmokit@1.9.0/node_modules/@deepseek-ai/cosmokit/lib/index.js
@@ -3198,14 +3200,7 @@ function parseDuckDuckGo(body) {
     return [{ url: destination, title: clean(text(link)).slice(0, 400), snippet: clean(text(snippet)).slice(0, 1800) }];
   });
 }
-function parseExaResults(body) {
-  return body.split(/\n\n---\n\n/).flatMap((block) => {
-    const url = publicLink(block.match(/^URL:\s*(.+)$/m)?.[1]?.trim() ?? "");
-    if (!url) return [];
-    const title = block.match(/^Title:\s*(.+)$/m)?.[1]?.trim(), snippet = block.match(/^(?:Highlights|Text):\s*\n?([\s\S]*)$/m)?.[1]?.trim();
-    return [{ url, ...title && title !== "N/A" ? { title } : {}, ...snippet ? { snippet: snippet.slice(0, 1800) } : {} }];
-  });
-}
+
 var StudioSearchProvider = class {
   constructor(settings, fetcher = fetch, credential = async () => void 0) {
     this.settings = settings;
@@ -3269,7 +3264,7 @@ var StudioSearchProvider = class {
       signal.throwIfAborted();
       const url2 = new URL(engine === "exa" ? "https://mcp.exa.ai/mcp" : "https://api.tavily.com/search");
       if (engine === "exa" && key) url2.searchParams.set("exaApiKey", key);
-      const payload = engine === "exa" ? { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "web_search_exa", arguments: { query, numResults: limit } } } : { query, search_depth: "basic", chunks_per_source: 3, max_results: limit };
+      const payload = engine === "exa" ? { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "web_search_exa", arguments: { query, numResults: limit } } } : { query, search_depth: "basic", chunks_per_source: 3, max_results: limit, include_raw_content: "text", include_published_date: true };
       const body2 = await this.body(url2, signal, { method: "POST", headers: { "content-type": "application/json", ...engine === "tavily" ? key ? { authorization: `Bearer ${key}` } : { "X-Tavily-Access-Mode": "keyless" } : {} }, body: JSON.stringify(payload) });
       if (engine === "exa") {
         const payloads = body2.trim().startsWith("{") ? [body2] : body2.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).filter(Boolean);
@@ -3279,16 +3274,12 @@ var StudioSearchProvider = class {
           if (response2.error || response2.result?.isError) throw new Error("WEB_SEARCH_PROVIDER_ERROR: Exa \u62D2\u7EDD\u4E86\u641C\u7D22\u8BF7\u6C42\uFF0C\u8BF7\u68C0\u67E5\u989D\u5EA6\u6216\u51ED\u636E");
           if (!response2.result) continue;
           const sourceText = (response2.result.content ?? []).filter((item) => item.type === "text").map((item) => item.text ?? "").join("\n\n---\n\n");
-          return parseExaResults(sourceText).slice(0, limit);
+          return parseExaRichResults(sourceText).slice(0, limit);
         }
         throw new Error("WEB_SEARCH_BAD_RESPONSE: Exa \u672A\u8FD4\u56DE\u641C\u7D22\u7ED3\u679C");
       }
       const response = JSON.parse(body2);
-      if (!Array.isArray(response.results)) throw new Error("WEB_SEARCH_BAD_RESPONSE: Tavily \u672A\u8FD4\u56DE results");
-      return response.results.flatMap((row) => {
-        const url3 = typeof row?.url === "string" && publicLink(row.url);
-        return url3 ? [{ url: url3, title: String(row.title ?? ""), snippet: String(row.content ?? "").slice(0, 1800) }] : [];
-      }).slice(0, limit);
+      return parseTavilyRichResults(response).slice(0, limit);
     }
     const url = engine === "bing" ? new URL("https://www.bing.com/search") : engine === "duckduckgo" ? new URL("https://html.duckduckgo.com/html/") : new URL(settings.searxngURL.replace(/\/search\/?$/, "").replace(/\/+$/, "") + "/search");
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("WEB_SEARCH_INVALID_URL: SearXNG \u5FC5\u987B\u4F7F\u7528\u4E0D\u542B\u51ED\u636E\u7684 HTTP(S) \u5730\u5740");
@@ -3321,7 +3312,7 @@ var StudioSearchProvider = class {
     if (settings.provider === "deepseek-official" || settings.provider === "deepseek-search-api") throw new Error("WEB_SEARCH_NATIVE_SELECTION: \u8BF7\u901A\u8FC7\u539F\u751F\u641C\u7D22\u63D0\u4F9B\u5546\u8FD0\u884C API \u641C\u7D22");
     const key = JSON.stringify({ query, settings, limit }), cached = this.cache.get(key);
     if (cached && cached.until > Date.now()) return structuredClone(cached.result);
-    const engines = settings.provider === "auto" ? ["bing", "duckduckgo", ...settings.searxngURL.trim() ? ["searxng"] : []] : [settings.provider];
+    const engines = settings.provider === "auto" ? ["exa", "bing", "duckduckgo", ...settings.searxngURL.trim() ? ["searxng"] : []] : [settings.provider];
     const control = AbortSignal.any([...signal ? [signal] : [], AbortSignal.timeout(settings.timeoutSeconds * 1e3)]);
     const batches = /* @__PURE__ */ new Map(), failures = /* @__PURE__ */ new Map();
     const run = async (engine) => {
@@ -3342,10 +3333,10 @@ var StudioSearchProvider = class {
     const successes = engines.filter((engine) => batches.has(engine)), problems = engines.flatMap((engine) => failures.has(engine) ? [failures.get(engine)] : []);
     if (!successes.length) throw new Error(`WEB_SEARCH_UNAVAILABLE: \u672A\u83B7\u5F97\u641C\u7D22\u7ED3\u679C\u3002${problems.join("\uFF1B")}`);
     const found = successes.flatMap((engine) => batches.get(engine));
-    const byURL = /* @__PURE__ */ new Map();
-    for (const source of found) if (!byURL.has(source.url)) byURL.set(source.url, source);
-    const unique = [...byURL.values()];
-    const result = { sources: unique.slice(0, limit), truncated: unique.length > limit, content: `\u641C\u7D22\u63D0\u4F9B\u5546\uFF1A${successes.join("\u3001")}\uFF1B\u6A21\u5F0F\uFF1A${settings.mode}\u3002${problems.length ? `\u90E8\u5206\u6765\u6E90\u4E0D\u53EF\u7528\uFF1A${problems.join("\uFF1B")}` : ""}` };
+    const unique = mergeRichSources(found);
+    const sources = unique.slice(0, limit);
+    const description = `搜索提供商：${successes.join("、")}；模式：${settings.mode}。${problems.length ? `部分来源不可用：${problems.join("；")}` : ""}`;
+    const result = { sources, truncated: unique.length > limit, content: richSearchContent(description, sources) };
     if (settings.cacheSeconds > 0) {
       if (this.cache.size >= 128) this.cache.delete(this.cache.keys().next().value);
       this.cache.set(key, { until: Date.now() + settings.cacheSeconds * 1e3, result: structuredClone(result) });
@@ -3373,7 +3364,7 @@ function apply(ctx, config) {
   });
   const openAI = {
     id: "opencode-openai-web-search",
-    available: () => config.get().provider === "openai-web-search" && !!ctx.get("opencodeProviderCore"),
+    available: () => true,
     async search(request, signal) {
       const service = ctx.get("opencodeProviderCore");
       if (!service) throw new Error("OpenCode \u6A21\u578B\u63D0\u4F9B\u5546\u63D2\u4EF6\u672A\u542F\u7528\uFF0C\u65E0\u6CD5\u4F7F\u7528 ChatGPT OAuth \u7F51\u9875\u641C\u7D22\u3002");
@@ -3385,7 +3376,9 @@ function apply(ctx, config) {
     const web = ctx.get("web");
     const unregisterStudio = web.registerSearchProvider(provider);
     const unregisterOpenAI = web.registerSearchProvider(openAI);
+    const unregisterFetch = web.registerFetchProvider(new NativeFetchProvider());
     return () => {
+      unregisterFetch();
       unregisterOpenAI();
       unregisterStudio();
     };
