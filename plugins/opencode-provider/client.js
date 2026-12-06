@@ -6217,6 +6217,33 @@ function ProviderConnectionDialog({ client, integration, directory, onClose, onC
 // ../web/src/components/models/ProviderAccountsDialog.tsx
 var import_react6 = require("react");
 var import_jsx_runtime4 = require("react/jsx-runtime");
+function CodexAccountQuota({ client, account }) {
+  const [value, setValue] = import_react6.useState(null);
+  const [busy, setBusy] = import_react6.useState(false);
+  const [error, setError] = import_react6.useState("");
+  const generation = import_react6.useRef(0);
+  import_react6.useEffect(() => () => { generation.current++; }, []);
+  const load = async () => {
+    const current = ++generation.current;
+    setBusy(true); setError("");
+    try {
+      const result = await client.settings("/codex-usage", { credentialId: account.id });
+      if (generation.current === current) setValue(result);
+    } catch (failure) {
+      if (generation.current === current) { setValue(null); setError(String(failure?.message ?? "额度查询失败").includes("not signed in") ? "此账户未使用 Codex 订阅授权。" : errorText(failure)); }
+    } finally { if (generation.current === current) setBusy(false); }
+  };
+  return import_react6.createElement("div", { className: "space-y-2 border-t border-[var(--studio-border)] pt-3", "data-testid": "codex-account-quota" },
+    import_react6.createElement(Button, { variant: "outline", disabled: busy, onClick: () => void load() }, busy ? "正在查询额度…" : "查询订阅额度"),
+    error ? import_react6.createElement("p", { role: "alert", className: "text-xs text-rose-600" }, error) : null,
+    value ? import_react6.createElement("div", { role: "status", className: "space-y-1 text-xs text-[var(--studio-muted)]" },
+      value.planType ? import_react6.createElement("p", null, `套餐：${value.planType}`) : null,
+      ...(value.rateLimits ?? []).flatMap(limit => (limit.windows ?? []).map((window, index) => import_react6.createElement("p", { key: `${limit.id}-${index}` }, `${limit.name ?? limit.id} · ${Math.round(window.windowSeconds / 3600 * 10) / 10} 小时：剩余 ${window.remainingPercent}%${window.resetsAt ? `，重置时间 ${new Date(window.resetsAt * 1000).toLocaleString()}` : ""}`))),
+      value.credits ? import_react6.createElement("p", null, value.credits.unlimited ? "Credits：无限" : `Credits：${value.credits.balance ?? "可用"}`) : null,
+      !(value.rateLimits?.length || value.credits) ? import_react6.createElement("p", null, "服务未返回额度信息。") : null
+    ) : null
+  );
+}
 function ProviderAccountsDialog({ client, integration, onChanged, onClose }) {
   const accounts = accountConnections(integration);
   const [names, setNames] = (0, import_react6.useState)({});
@@ -6245,7 +6272,8 @@ function ProviderAccountsDialog({ client, integration, onChanged, onClose }) {
         /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Button, { disabled: busy || !(names[account.id] ?? account.label).trim(), onClick: () => void mutate(() => client.native.credential.update({ credentialID: account.id, label: (names[account.id] ?? account.label).trim() })), children: "\u4FDD\u5B58\u540D\u79F0" }),
         i ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Button, { variant: "outline", disabled: busy, onClick: () => void mutate(() => client.native.credential.activate({ credentialID: account.id })), children: "\u5207\u6362\u81F3\u6B64\u8D26\u6237" }) : null,
         /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Button, { variant: "ghost", className: "text-rose-600", disabled: busy, onClick: () => void mutate(() => client.native.credential.remove({ credentialID: account.id })), children: "\u79FB\u9664\u8D26\u6237" })
-      ] })
+      ] }),
+      integration.id === "openai" && account.method === "oauth" ? import_react6.createElement(CodexAccountQuota, { client, account }) : null
     ] }, account.id)) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: "py-4 text-sm text-[var(--studio-muted)]", children: "\u6B64\u63D0\u4F9B\u5546\u5DF2\u65E0\u4FDD\u5B58\u7684\u8D26\u6237\u3002" }),
     busy ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Spinner, {}) : null
   ] }) });
@@ -7931,17 +7959,52 @@ function RestartDshSettings({ view }) {
 }
 
 // src/client-opencode-provider.tsx
+function CopilotModelLabel({ provider, model, placement, selected, sessionId }) {
+  const enabled = provider.id === "opencode:github-copilot" && model.id === "auto" && selected && !!sessionId;
+  const [resolved, setResolved] = import_react9.useState(null);
+  import_react9.useEffect(() => {
+    setResolved(null);
+    if (!enabled) return;
+    let alive = true;
+    let controller;
+    const update = async () => {
+      controller?.abort();
+      controller = new AbortController();
+      try {
+        const response = await fetch(`/api/v1/models/opencode/copilot-auto?sessionId=${encodeURIComponent(sessionId)}`, { signal: controller.signal, credentials: "same-origin" });
+        if (!response.ok) return;
+        const value = await response.json();
+        if (alive) setResolved(typeof value.model === "string" ? { sessionId, model: value.model } : null);
+      } catch {}
+    };
+    void update();
+    const timer = setInterval(update, 2000);
+    return () => { alive = false; clearInterval(timer); controller?.abort(); };
+  }, [enabled, sessionId]);
+  const name = enabled && resolved?.sessionId === sessionId ? `${model.name} (${resolved.model})` : model.name;
+  const badge = model.badge;
+  if (!badge) return import_react9.createElement("span", null, name);
+  const text = typeof badge.text === "string" ? badge.text : badge.text?.[document.documentElement.lang] ?? badge.text?.["zh-CN"] ?? badge.text?.en ?? "";
+  const tag = import_react9.createElement("span", { className: "studio-model-label-badge", "data-tone": badge.tone }, text);
+  return import_react9.createElement("span", null, placement === "trigger" ? tag : null, placement === "trigger" ? " " : null, name, placement !== "trigger" ? " " : null, placement !== "trigger" ? tag : null);
+}
 var inject = ["slots"];
 function apply(ctx) {
   ctx.effect(() => {
     const style = document.createElement("style");
     style.dataset.plugin = "studio-opencode-provider";
-    style.textContent = pluginSettingsStyles + native_providers_default;
+    style.textContent = pluginSettingsStyles + native_providers_default + `
+      .studio-model-label-badge { display:inline-flex; align-items:center; padding:0 5px; border-radius:4px; background:var(--muted, #f1f2f4); color:var(--muted-foreground, #68707c); font-size:0.75em; line-height:1.5; }
+      .studio-model-label-badge[data-tone="info"] { color:#3566c9; background:#eaf1ff; }
+      .studio-model-label-badge[data-tone="success"] { color:#24834a; background:#e9f7ee; }
+      .studio-model-label-badge[data-tone="warning"] { color:#a56200; background:#fff3dd; }
+    `;
     document.head.append(style);
     return () => style.remove();
   }, "studio-opencode: settings styles");
   ctx.inject(["slots"], (child) => {
     const slots = child.get("slots");
+    child.effect(() => slots.inject("conversation.input.model.label", () => slots.register({ name: "conversation.input.model.label", inject: (sessionId) => ({ sessionId }) }, CopilotModelLabel)), "studio-opencode: Copilot model label");
     child.effect(() => slots.inject("settings.section", () => slots.register({ name: "settings.section", id: "models", order: 10, label: () => "\u6A21\u578B\u4E0E\u63D0\u4F9B\u5546" }, NativeProviderSettings)), "studio-opencode: provider settings");
     child.effect(() => slots.inject("plugins.bundle.config", () => slots.register({ name: "plugins.bundle.config", key: "@agent-studio/plugin-opencode-provider" }, RestartDshSettings)), "studio-opencode: restart settings");
   });

@@ -18,6 +18,22 @@ DSH 继续提供任务、角色、系统及 developer 指令和实际工具定�
 
 在仓库根目录执行 `node scripts/test-opencode-native-request.mjs`，可通过桌面 Electron 运行时验证原生请求、工具参数定义、权限指令、会话复用、取消和 OpenAI 模型提示词兼容性；此测试不发送模型生成请求。
 
+模型目录会定期刷新。提供商已连接但目录暂时不可用时，插件会保留现有提供商信息并继续尝试刷新；断开连接后，提供商会从可用列表中移除。
+
+支持 OpenAI GPT-6.2 Sol 和 GPT-6.2 Astra 模型及其可用的快速模式。Responses 请求将系统指令放在输入消息之前，以支持提示词缓存。
+
+## OpenAI 搜索与图片
+
+OpenAI 的 ChatGPT 直接授权支持 Responses 网页搜索。使用 Codex 浏览器或设备码授权时，网页搜索通过 Codex 订阅服务执行，并可使用 `codex_image_generate` 生成和编辑图片。图片引用须来自当前会话，生成结果会保存为会话附件和原始图片。
+
+## OpenAI 账户与额度
+
+在模型与提供商设置中，可添加、重命名、切换和移除 OpenAI 账户。每个 Codex 订阅账户可单独查询使用额度、重置时间及可用 Credits，查询不会改变当前账户。
+
+## GitHub Copilot Auto
+
+连接 GitHub Copilot 后，可在模型选择器中选择 `Auto`。插件根据当前会话的用户消息请求 Copilot 选择模型，并在会话授权有效期内复用选择结果。取得结果后，会在模型选择器中显示 Auto 和实际模型名称。模型生成的工具调用仍由 DSH 执行，权限模式和沙箱设置继续生效。
+
 ## 免费模型的原生会话桥接
 
 免费模型通过本机 OpenCode 原生服务调用。需要安装 OpenCode 2.2.7 或更新版本；可以使用桌面版的原生服务，也可以使用独立 CLI 服务。插件自动查找 `~/.config/ai.opencode.desktop/cli/*/opencode-cli`，也可用 `DSH_OPENCODE_BIN` 指向 CLI，最后尝试 PATH 中的 `opencode`。服务停止时，插件通过 `service start` 启动本机服务并等待就绪；并发请求共用一次启动操作。已运行的服务直接复用，每个模型步骤重新读取地址和认证信息。服务地址须为本机 HTTP 地址，启动失败、地址无效或认证信息缺失时会显示对应错误。
@@ -27,6 +43,8 @@ DSH 继续提供任务、角色、系统及 developer 指令和实际工具定�
 每个 DSH 模型步骤创建一个临时原生子会话，导入 DSH 当前保留的对话、真实工具结果、图片和最新 system/developer 指令。历史工具不会重新执行；缺失结果明确标为未知。工作流的监管角色、任务进度和权限说明随每一步更新。稳定父会话只提供亲和身份，不保存另一份工作流状态；其映射保存在 `opencode/global/dsh-native-engine-sessions.json`，重启后复用。
 
 原生会话中的 `read`、`glob`、`grep`、`shell` 有真实 DSH 执行适配；`read.path` 转成 DSH 的 `read.file_path`，`shell` 转成 DSH `bash`。原来的 `bash` 也保留，用于 DSH 专用权限、沙箱等参数。`apply_patch` 与 `bash` 保持直接可调用；工作流、MCP、知识库等其余 DSH 工具保留真实定义，注册进原生 Code Mode 目录，模型通过 `execute` 内的 `search` 发现后按返回的路径调用。一次绑定包含 128 个 DSH 工具时，模型顶层只声明 7 个工具；工具并未删除，DSH 最终仍收到原来的工具名和参数。原生文件、进程、网络和子智能体工具默认拒绝；原生 `execute` 仅能在受限 CodeMode 中计算或编排，不获得额外权限。
+
+任务清单工具 `todo_write` 可直接调用；`todowrite` 使用相同的参数并交给 DSH 执行，使任务状态显示在当前会话中。
 
 模型提出 DSH 工具调用后，传输层收齐当前并行调用、停止原生步骤，再把调用交回 DSH 执行。下一步只导入 DSH 的真实结果，包括错误和权限拒绝。传输层不执行文件或 Shell 操作，不伪造成功结果；因此 DSH 的权限模式、审批和沙箱继续生效。用户取消会中断当前临时会话；结束、异常和取消均清理桥接与临时子会话，不重启或关闭用户的 OpenCode 服务。
 

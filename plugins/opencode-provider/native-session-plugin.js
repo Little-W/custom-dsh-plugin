@@ -64,12 +64,25 @@ export default {
               name: tool.name, description: tool.description, input: tool.parameters,
               // Large DSH catalogs belong in native Code Mode discovery. Keep
               // editing and permission-rich shell calls directly available.
-              options: { namespace, codemode: !['apply_patch', 'bash'].includes(tool.name), permission: `${namespace}.${tool.name}` },
+              options: { namespace, codemode: !['apply_patch', 'bash', 'todo_write'].includes(tool.name), permission: `${namespace}.${tool.name}` },
               async execute(args, call) {
                 const result = await delegate(tool.name, args, call)
                 if (result.error) throw new Error(result.error)
                 return { content: result.content }
               },
+              })
+            }
+            const todo = input.tools.find(tool => tool.name === 'todo_write')
+            if (todo) {
+              aliases.push([`${namespace}_native_todowrite`, 'todowrite'])
+              editor.add({
+                name: 'native_todowrite', input: todo.parameters, description: todo.description,
+                options: { namespace, codemode: false, permission: `${namespace}.native_todowrite` },
+                async execute(args, call) {
+                  const result = await delegate('todo_write', args, call)
+                  if (result.error) throw new Error(result.error)
+                  return { content: result.content }
+                },
               })
             }
             for (const [nativeName, dshName] of [['read', 'read'], ['glob', 'glob'], ['grep', 'grep'], ['shell', 'bash']]) {
@@ -130,7 +143,7 @@ export default {
         if (binding ? !allowed.has(name) : [...groups.keys()].some(namespace => name.startsWith(`${namespace}_`))) delete event.tools[name]
       }
       if (binding) {
-        event.system.push({ type: 'system', text: `# DSH task and execution boundary\nDSH owns the active task, workflow role, approvals and sandbox. Every exposed file/process tool delegates to DSH; no native file/process tool is allowed. The native session location is transport-only: use the current working directory from DSH instructions; default paths resolve in DSH. Tool schemas in this request are authoritative: read uses path; shell maps to DSH bash. Use bash for DSH-specific permission options. Other DSH tools named in the instructions below are executable through the native Code Mode catalog: discover them with search inside execute, then use the exact returned path and schema. Do not infer that a DSH tool name is a direct model tool. Native execute is confined; it does not grant file, process or network permissions. Follow the current DSH instructions below, preserving coordinator roles and completed work.\n\n${binding.system}` })
+        event.system.push({ type: 'system', text: `# DSH task and execution boundary\nDSH owns the active task, workflow role, approvals and sandbox. Every exposed file/process tool delegates to DSH; no native file/process tool is allowed. The native session location is transport-only: use the current working directory from DSH instructions; default paths resolve in DSH. Tool schemas in this request are authoritative: read uses path; shell maps to DSH bash. Use bash for DSH-specific permission options. Use todo_write or todowrite to update the DSH task list when available. Other DSH tools named in the instructions below are executable through the native Code Mode catalog: discover them with search inside execute, then use the exact returned path and schema. Do not infer that a DSH tool name is a direct model tool. Native execute is confined; it does not grant file, process or network permissions. Follow the current DSH instructions below, preserving coordinator roles and completed work.\n\n${binding.system}` })
         Object.assign(event.options, binding.generation)
       }
     })

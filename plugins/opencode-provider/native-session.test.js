@@ -182,3 +182,57 @@ test('history imports multiple media without leaking or silently accepting inval
   }
   assert.throws(() => nativeSessionHistory([{ role: 'user', content: [{ type: 'media', media: { inline: () => null } }] }], model, []), /requires DSH-resolved inline media/)
 })
+
+test('todo_write and todowrite both return real DSH task calls for the owning session', async () => {
+  let handlers, contextHook
+  const definitions = new Map()
+  const calls = []
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (_url, options) => {
+    calls.push({ authorization: options.headers.authorization, body: JSON.parse(options.body) })
+    return Response.json({ content: [{ type: 'text', text: 'DSH accepted the task list' }] })
+  }
+  const cleanup = await bridge.setup({
+    agent: { async transform() { return { async dispose() {} } } },
+    rpc: { async register(_contract, methods) { handlers = methods; return { async dispose() {} } } },
+    tool: { async transform(fn) { fn({ namespace() {}, get() {}, add(tool) { definitions.set(tool.options.namespace + '_' + tool.name, tool) } }); return { async dispose() {} } } },
+    session: { async hook(kind, hook) { if (kind === 'context') contextHook = hook; return { async dispose() {} } }, async interrupt() {} },
+  })
+  try {
+    const schema = { type: 'object', properties: { todos: { type: 'array', items: { type: 'object', properties: { content: { type: 'string' }, status: { type: 'string', enum: ['pending', 'in_progress', 'completed'] } }, required: ['content', 'status'] } } }, required: ['todos'] }
+    const token = 'x'.repeat(64)
+    const { namespace } = await handlers.bind({ sessionID: 'bound-todo', baseURL: 'http://127.0.0.1:9999', token, tools: [{ name: 'todo_write', description: 'Update DSH tasks', parameters: schema }] })
+    const direct = definitions.get(`${namespace}_todo_write`), alias = definitions.get(`${namespace}_native_todowrite`)
+    assert.equal(direct.options.codemode, false)
+    assert.equal(alias.options.codemode, false)
+    assert.deepEqual(alias.input, schema)
+    const event = { sessionID: 'bound-todo', tools: { [`${namespace}_todo_write`]: {}, [`${namespace}_native_todowrite`]: {}, todowrite: {}, execute: {} }, system: [], options: {} }
+    contextHook(event)
+    assert.ok(event.tools.todo_write && event.tools.todowrite)
+    const args = { todos: [{ content: 'Investigate', status: 'in_progress' }] }
+    for (const tool of [direct, alias]) assert.deepEqual(await tool.execute(args, { sessionID: 'bound-todo' }), { content: [{ type: 'text', text: 'DSH accepted the task list' }] })
+    for (const call of calls) {
+      assert.equal(call.authorization, `Bearer ${token}`)
+      assert.equal(call.body.sessionID, 'bound-todo')
+      assert.equal(call.body.name, 'todo_write')
+      assert.deepEqual(call.body.input, args)
+    }
+    await assert.rejects(alias.execute(args, { sessionID: 'another-session' }), /binding is unavailable/)
+    await handlers.unbind({ sessionID: 'bound-todo', token })
+    await assert.rejects(direct.execute(args, { sessionID: 'bound-todo' }), /binding is unavailable/)
+  } finally { await cleanup(); globalThis.fetch = originalFetch }
+})
+
+test('task call history retains the DSH tool name, input and actual result', () => {
+  const todoTool = { name: 'todo_write', description: 'Update tasks', parameters: { type: 'object' } }
+  const input = { todos: [{ content: 'Check output', status: 'completed' }] }
+  const history = nativeSessionHistory([
+    { role: 'assistant', content: [{ type: 'tool-call', id: 'todo-call', name: 'todo_write', input }] },
+    { role: 'tool', content: [{ type: 'tool-result', id: 'todo-call', result: { type: 'text', value: 'Updated todo list: 1 completed.' } }] },
+  ], model, [todoTool])
+  const call = history[0].content[0]
+  assert.equal(call.name, 'todo_write')
+  assert.deepEqual(call.state.input, input)
+  assert.equal(call.state.content[0].text, 'Updated todo list: 1 completed.')
+  assert.equal(call.executed, false)
+})

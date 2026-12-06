@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { classifyProviderFailure } from './provider-failure.js';
 import { OPENCODE_APP, OPENCODE_PLUGIN_VERSION, openCodeRequestHeaders } from './provider-runtime.js';
 import { usesNativeFreeSession } from './native-session-history.js';
+import { createCopilotAutoRouter } from './copilot-auto.js';
 
 test('body/header/connect timeouts are retryable even after HTTP 200 or inside nested AggregateError', () => {
     for (const value of [
@@ -48,7 +49,7 @@ async function adapter(ai) {
     const begin = source.indexOf('var providerRoute ='), end = source.indexOf('async function toOpenCodeMessages(', begin);
     assert.ok(begin > 0 && end > begin);
     class LlmError extends Error { constructor(message, code, rest = {}) { super(message); this.code = code; this.failure = { message, code, ...rest }; } }
-    const context = vm.createContext({ usesNativeFreeSession, LlmAdapter: class {}, LlmError, resolveRetryPolicy: value => value, CONTEXT_WINDOW_EXCEEDED_CODE: 'CONTEXT_WINDOW_EXCEEDED', INVALID_CREDENTIAL_CODE: 'INVALID_CREDENTIAL', QUOTA_EXCEEDED_CODE: 'QUOTA', classifyDshProviderFailure: classifyProviderFailure, openCodeRequestHeaders, attributionHeaders: () => ({}), toOpenCodeMessages: async () => [], ToolCallPart: { make: value => ({ type: 'tool-call', ...value }) } });
+    const context = vm.createContext({ usesNativeFreeSession, createCopilotAutoRouter, LlmAdapter: class {}, LlmError, resolveRetryPolicy: value => value, CONTEXT_WINDOW_EXCEEDED_CODE: 'CONTEXT_WINDOW_EXCEEDED', INVALID_CREDENTIAL_CODE: 'INVALID_CREDENTIAL', QUOTA_EXCEEDED_CODE: 'QUOTA', classifyDshProviderFailure: classifyProviderFailure, openCodeRequestHeaders, attributionHeaders: () => ({}), toOpenCodeMessages: async () => [], ToolCallPart: { make: value => ({ type: 'tool-call', ...value }) } });
     vm.runInContext(source.slice(begin, end) + '\nglobalThis.Adapter=OpenCodeDshAdapter;', context);
     return new context.Adapter({ host: async () => ({ prepareRequest: async input => ({ request: { system: input.system, tools: input.tools }, options: {} }) }) }, {}, () => undefined, ai);
 }
