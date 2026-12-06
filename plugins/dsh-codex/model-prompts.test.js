@@ -13,9 +13,11 @@ async function fixture(t) {
   const cachePath = path.join(directory, 'cache.json')
   const bundledPath = path.join(directory, 'bundled.json')
   const genericPath = path.join(directory, 'generic.md')
+  const naturalPath = path.join(directory, 'natural.md')
   await writeFile(bundledPath, JSON.stringify({ models: { 'gpt-one': 'one', 'gpt-two': 'two' }, templates: { one: 'Bundled ONE', two: 'Bundled TWO' } }))
   await writeFile(genericPath, 'Generic agent\n\n${DSH_TOOL_GUIDANCE}')
-  return { directory, cachePath, bundledPath, genericPath }
+  await writeFile(naturalPath, 'Natural agent\n\n${DSH_TOOL_GUIDANCE}')
+  return { directory, cachePath, bundledPath, genericPath, naturalPath }
 }
 
 test('default catalog uses the shared template without reading model cache or snapshots', async t => {
@@ -235,4 +237,46 @@ test('all bundled model snapshots retain provenance but cannot reinject foreign 
     assert.ok(text.length < template.length / 2, model)
   }
   assert.ok(Object.keys(bundled.models).length >= 10)
+})
+
+
+test('natural mode selects the natural template and removes strict contract text', async t => {
+  const files = await fixture(t)
+  const catalog = createTemplateCatalog(files)
+  const strict = await catalog.select({ provider: 'deepseek', model: 'chat' })
+  const natural = await catalog.select({ provider: 'deepseek', model: 'chat' }, undefined, 'natural')
+  assert.match(strict.text, /^Generic agent/)
+  assert.match(natural.text, /^Natural agent/)
+  const tools = [{ name: 'read', parameters: { file_path: { type: 'string' } } }]
+  const rendered = render(natural.text, { tools, promptMode: 'natural' })
+  assert.match(rendered, /## Tools in this session/)
+  assert.doesNotMatch(rendered, /## DSH execution contract|## Local file links|Strict execution/)
+  const strictRendered = render(strict.text, { tools, promptMode: 'strict' })
+  assert.match(strictRendered, /## DSH execution contract/)
+  assert.match(strictRendered, /## Local file links/)
+})
+
+test('apply resolves the session prompt mode from studioPromptMode', async () => {
+  const rendered = []
+  let assemble
+  const ctx = {
+    provide() {},
+    on(_event, listener) { assemble = listener },
+    get(name, strict) {
+      assert.equal(name, 'studioPromptMode')
+      assert.equal(strict, false)
+      return { modeFor: session => session === 'a' ? 'natural' : 'strict' }
+    },
+    tools: { schemas: () => [{ name: 'read', parameters: { file_path: { type: 'string' } } }] },
+    studioPromptRenderer: {
+      render(text, options) { rendered.push(options.promptMode); return `rendered:${options.promptMode}:${text.trim()}` },
+      transform(assembly, { text }) { return { ...assembly, sections: [...assembly.sections, { name: 'studio:dsh-codex:model-base', text }] } },
+    },
+  }
+  apply(ctx, { genericPath: new URL('./prompts/generic.md', import.meta.url), naturalPath: new URL('./prompts/natural.md', import.meta.url), templateSource: 'builtin', promptMode: 'strict' })
+  const base = { sections: [], contexts: [], variables: {} }
+  const context = { scope: {}, toolSet: {}, agent: { session: 'a' }, modelSelection: { provider: 'deepseek', model: 'chat' } }
+  const result = await assemble(base, context, async () => base)
+  assert.deepEqual(rendered, ['natural'])
+  assert.match(result.sections.at(-1).text, /^rendered:natural:You are helping the user/)
 })

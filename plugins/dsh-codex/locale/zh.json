@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Codex 全局工具增强",
-    "description": "全局提供 apply_patch、目录与检索增强、SVG 预览和精简统一提示词；保留当前角色、执行模式、权限及沙箱。"
+    "description": "全局提供 apply_patch、目录与检索增强、SVG 预览；对话输入框可切换自然与严谨提示词模式，保留当前角色、权限及沙箱。"
   }
 }

@@ -1,5 +1,6 @@
-// Decorate existing tools without registering duplicate names or changing the
-// executor's scope, allowlist, schema, approval path, or concurrency policy.
+import { codeToolChanges } from './command-tools.js'
+
+// Decorate existing tools while preserving scoped admission, approval, and execution.
 const registries = new WeakMap()
 
 // Cordis returns a distinct traced service proxy for each consuming context.
@@ -23,11 +24,67 @@ function replaceValue(object, key, value) {
   }
 }
 
+function replaceWeakValue(object, key, value) {
+  const previous = Object.getOwnPropertyDescriptor(object, key)
+  if (previous && (!('value' in previous) || (!previous.configurable && !previous.writable))) return undefined
+  if (!previous && !Object.isExtensible(object)) return undefined
+  Object.defineProperty(object, key, previous ? { ...previous, value } : { value, writable:true, configurable:true, enumerable:true })
+  const target = new WeakRef(object), installed = new WeakRef(value)
+  return () => {
+    const current = target.deref(), expected = installed.deref()
+    if (!current || !expected || Object.getOwnPropertyDescriptor(current, key)?.value !== expected) return
+    if (previous) Object.defineProperty(current, key, previous)
+    else delete current[key]
+  }
+}
+
 function createRegistry(tools) {
-  const state = { observers: new Map(), filters: new Map(), restores: [], active: true }
+  const state = { observers: new Map(), filters: new Map(), restores: [], active: true, executors: new WeakSet() }
   const visit = tool => {
     if (!state.active || !tool || typeof tool !== 'object') return
     for (const observer of state.observers.values()) observer.visit(tool)
+  }
+  const visitExecutor = executor => {
+    if (!state.active || !executor || typeof executor.requirePtcTransport !== 'function' || state.executors.has(executor)) return
+    state.executors.add(executor)
+    const original = executor.requirePtcTransport
+    let previousTool, facade
+    const wrapped = function (...args) {
+      const tool = original.apply(this, args)
+      if (tool !== previousTool) {
+        previousTool = tool
+        facade = new Proxy(tool, { get(target, key, receiver) {
+          const changes = codeToolChanges(target)
+          return changes && Object.hasOwn(changes, key) ? changes[key] : Reflect.get(target, key, receiver)
+        } })
+      }
+      return facade
+    }
+    const restore = replaceWeakValue(executor, 'requirePtcTransport', wrapped)
+    if (restore) state.restores.push(restore)
+    if (typeof executor.renderSdk === 'function') {
+      const render = executor.renderSdk
+      const restoreSdk = replaceWeakValue(executor, 'renderSdk', function (...args) {
+        const text = render.apply(this, args)
+        return typeof text === 'string'
+          ? text.replace(/(`run_code` takes )two required arguments: (`code`, [^\n]*?), and `description`, a short summary of what the program does\./g, '$1$2.')
+            .replace(/, description: "Show current directory"(?=\s*\})/g, '')
+          : text
+      })
+      if (restoreSdk) state.restores.push(restoreSdk)
+    }
+  }
+  for (const method of ['setExecutor', 'selectExecutor']) {
+    const original = tools[method]
+    if (typeof original !== 'function') continue
+    const wrapped = function (...args) {
+      if (method === 'setExecutor') visitExecutor(args[0])
+      const value = original.apply(this, args)
+      if (method === 'selectExecutor') visitExecutor(value)
+      return value
+    }
+    const restore = replaceValue(tools, method, wrapped)
+    if (restore) state.restores.push(restore)
   }
   for (const method of ['get', 'register', 'executable', 'definitions', 'schemas']) {
     const original = tools[method]
@@ -129,6 +186,9 @@ export function observeTools(ctx, key, names, decorate) {
   }
   observer.owners.set(ctx, (observer.owners.get(ctx) ?? 0) + 1)
   for (const name of names) ctx.tools.get(name)
+  if (names.includes('run_code') && typeof ctx.tools.selectExecutor === 'function') {
+    try { ctx.tools.selectExecutor() } catch (error) { if (error?.name !== 'ToolExecutorUnavailableError') throw error }
+  }
   let released = false
   return () => {
     if (released) return

@@ -154,9 +154,29 @@ test('global mounting needs no optional image services and never duplicates nati
     const original = before.get(tool.name)
     for (const key of ['parameters', 'presentCall', 'isConcurrencySafe']) assert.equal(tool[key], original[key], `${tool.name}.${key} remains native`)
     if (tool.name !== 'read') assert.equal(tool.output, original.output)
-    if (['bash', 'pwsh', 'run_code', 'glob', 'edit', 'write'].includes(tool.name)) assert.equal(tool.execute, original.execute)
+    if (['pwsh', 'run_code', 'glob', 'edit', 'write'].includes(tool.name)) assert.equal(tool.execute, original.execute)
+    if (tool.name === 'bash') assert.notEqual(tool.execute, original.execute)
   }
   assert.ok(h.tools.get('list_dir'))
+})
+
+test('Rust search integration retains independently implemented scoped tools', t => {
+  const schema = { type: 'object', properties: { root: { type: 'string' }, paths: { type: 'array' } } }
+  const parameters = { type: 'object', properties: { pattern: { type: 'string' } } }
+  const native = nativeTool('glob', async () => ({ root: '.', paths: [] }), {
+    description: 'Find files, not directories, whose paths match a glob pattern, including hidden and ignored files.',
+    parameters, output: { schema, render: (_args, value) => value },
+  })
+  const custom = nativeTool('glob', async () => ({ root: 'custom', paths: [] }), {
+    description: 'Custom indexed search.', parameters, output: { schema, render: (_args, value) => value },
+  })
+  const nativeExecute = native.execute, customExecute = custom.execute
+  const h = createHarness(t, { definitions: [native] })
+  const scope = { id: 'custom-search' }
+  h.putInScope(scope, custom)
+  h.mount(apply)
+  assert.notEqual(h.tools.get('glob').execute, nativeExecute)
+  assert.equal(h.tools.get('glob', scope).execute, customExecute)
 })
 
 test('late registration receives enhancement and preserves register receiver, arguments and disposer', async t => {

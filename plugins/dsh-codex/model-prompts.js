@@ -3,6 +3,8 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import z from '@deepseek-ai/schemastery'
 
+const MODES = ['strict', 'natural']
+
 const MAX_CACHE_BYTES = 16 * 1024 * 1024
 const MAX_TEMPLATE_CHARS = 256 * 1024
 const DEFAULT_BASE_NAMES = ['harness:identity', 'studio:dsh-codex:identity']
@@ -20,10 +22,11 @@ export function resolveRoute(context, assembly) {
   }
 }
 
-export function createTemplateCatalog({ templateSource = 'builtin', cachePath = path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'models_cache.json'), bundledPath = new URL('./prompts/openai-models.json', import.meta.url), genericPath = new URL('./prompts/generic.md', import.meta.url), aliases = {} } = {}) {
+export function createTemplateCatalog({ templateSource = 'builtin', cachePath = path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'models_cache.json'), bundledPath = new URL('./prompts/openai-models.json', import.meta.url), genericPath = new URL('./prompts/generic.md', import.meta.url), naturalPath = new URL('./prompts/natural.md', import.meta.url), aliases = {} } = {}) {
   if (!['builtin', 'codex'].includes(templateSource)) throw new Error(`Unsupported template source: ${templateSource}`)
   let bundled
   let generic
+  let natural
   let live = { key: '', models: new Map() }
   const valid = text => typeof text === 'string' && text.trim() && text.length <= MAX_TEMPLATE_CHARS
   async function snapshots() {
@@ -46,14 +49,16 @@ export function createTemplateCatalog({ templateSource = 'builtin', cachePath = 
     }
   }
   return {
-    async select(route, signal) {
+    async select(route, signal, promptMode = 'strict') {
+      const builtinPath = promptMode === 'natural' ? naturalPath : genericPath
       signal?.throwIfAborted()
       const model = normalizeModelId(Object.hasOwn(aliases, route.model) ? aliases[route.model] : route.model)
       if (templateSource === 'builtin') {
-        generic ??= readFile(genericPath, 'utf8')
-        const text = await generic
+        if (promptMode === 'natural') natural ??= readFile(naturalPath, 'utf8')
+        else generic ??= readFile(genericPath, 'utf8')
+        const text = await (promptMode === 'natural' ? natural : generic)
         signal?.throwIfAborted()
-        return { text, source: 'builtin', model, codexTemplate: false }
+        return { text, source: 'builtin', model, codexTemplate: false, promptMode }
       }
       const snapshot = await snapshots()
       const cached = await local(signal)
@@ -62,8 +67,9 @@ export function createTemplateCatalog({ templateSource = 'builtin', cachePath = 
         if (cached.has(model)) return { text: cached.get(model), source: 'codex-cache', model, openAI: true, codexTemplate: true }
         if (snapshot.has(model)) return { text: snapshot.get(model), source: 'bundled-codex', model, openAI: true, codexTemplate: true }
       }
-      generic ??= readFile(genericPath, 'utf8')
-      return { text: await generic, source: openAI ? 'generic-missing-template' : 'generic', model, openAI, codexTemplate: false }
+      if (promptMode === 'natural') natural ??= readFile(naturalPath, 'utf8')
+      else generic ??= readFile(genericPath, 'utf8')
+      return { text: await (promptMode === 'natural' ? natural : generic), source: openAI ? 'generic-missing-template' : 'generic', model, openAI, codexTemplate: false, promptMode }
     },
   }
 }
@@ -71,11 +77,12 @@ export function createTemplateCatalog({ templateSource = 'builtin', cachePath = 
 export const Config = z.object({
   templateSource: z.union(['builtin', 'codex']).default('builtin'),
   mode: z.union(['override', 'append']).default('append'),
+  promptMode: z.union(MODES).default('strict'),
   codexCachePath: z.string().default(''),
   modelAliases: z.dict(z.string()).default({}),
 })
 export const name = '全局执行提示词'
-export const inject = ['systemPrompt', 'tools', 'studioPromptRenderer']
+export const inject = { systemPrompt: { required: true }, tools: { required: true }, studioPromptRenderer: { required: true }, studioPromptMode: { required: false } }
 
 export function apply(ctx, config = {}) {
   const catalog = createTemplateCatalog({ templateSource: config.templateSource ?? 'builtin', ...(config.codexCachePath ? { cachePath: config.codexCachePath } : {}), aliases: config.modelAliases ?? {} })
@@ -83,10 +90,12 @@ export function apply(ctx, config = {}) {
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembly = await next()
     const route = resolveRoute(context, assembly)
-    const selected = await catalog.select(route, context.signal)
+    const modeService = ctx.get?.('studioPromptMode', false)
+    const promptMode = modeService?.modeFor(context.agent?.session) ?? config.promptMode ?? 'strict'
+    const selected = await catalog.select(route, context.signal, promptMode)
     const tools = ctx.tools.schemas(context.scope, context.toolSet)
     const ptc = assembly.sections.some(section => section.name === 'tools:ptc-only' && section.text.trim())
-    const text = ctx.studioPromptRenderer.render(selected.text, { ...route, tools, ptc, codex: selected.codexTemplate })
+    const text = ctx.studioPromptRenderer.render(selected.text, { ...route, tools, ptc, codex: selected.codexTemplate, promptMode })
     const replaceNames = [...DEFAULT_BASE_NAMES]
     for (const section of assembly.sections) {
       if (section.name !== 'deployment:persona-prefix') continue

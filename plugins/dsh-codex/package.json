@@ -1,6 +1,6 @@
 {
   "name": "@agent-studio/plugin-dsh-codex",
-  "version": "0.3.4",
+  "version": "0.4.2",
   "type": "module",
   "description": "全局 Codex 工具增强与统一提示词；提供 apply_patch、目录与检索增强、SVG 预览，保留专业角色、原生执行模式、权限及沙箱。",
   "main": "./index.js",
@@ -13,15 +13,20 @@
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
     "./client": "./client.js",
-    "./agent-instructions": "./agent-instructions.js"
+    "./agent-instructions": "./agent-instructions.js",
+    "./prompt-mode": "./prompt-mode.js"
   },
   "files": [
     "index.js",
     "tool-lifecycle.js",
+    "command-tools.js",
+    "link-preview.js",
+    "rust-kernel/**",
     "global-file-edit.js",
     "global-behavior.js",
     "prompt-renderer.js",
     "model-prompts.js",
+    "prompt-mode.js",
     "prompts/**",
     "cordis.patch.yml",
     "README.md",
@@ -53,10 +58,19 @@
     "@deepseek-ai/schemastery": "3.19.0",
     "sharp": "0.35.5"
   },
+  "optionalDependencies": {
+    "@img/sharp-libvips-linux-x64": "1.3.4",
+    "@img/sharp-linux-x64": "0.35.5"
+  },
+  "bundleDependencies": [
+    "sharp",
+    "@img/sharp-linux-x64",
+    "@img/sharp-libvips-linux-x64"
+  ],
   "scripts": {
     "test": "node --test *.test.js",
     "test:host": "node --test native-registry.test.js",
-    "check": "node --check index.js && node --check global-file-edit.js && node --check tool-lifecycle.js && node --check prompt-renderer.js && node --check model-prompts.js && node --check global-behavior.js && node --check client.js && node --check patch-row-model.js && node --check agent-instructions.js",
+    "check": "node --check index.js && node --check global-file-edit.js && node --check tool-lifecycle.js && node --check prompt-renderer.js && node --check model-prompts.js && node --check prompt-mode.js && node --check global-behavior.js && node --check client.js && node --check patch-row-model.js && node --check agent-instructions.js",
     "build:client": "node build-client.mjs"
   }
 }

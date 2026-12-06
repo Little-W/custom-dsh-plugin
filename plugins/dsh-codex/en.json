@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Codex Global Tool Enhancements",
-    "description": "Global apply_patch, directory, search and SVG capabilities with concise prompts based on available tools. Preserves existing roles, execution modes, permissions and sandboxing."
+    "description": "Global apply_patch, directory, search and SVG capabilities, with a composer control to switch natural and strict prompt modes while preserving roles, permissions and sandboxing."
   }
 }

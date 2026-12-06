@@ -15,6 +15,10 @@
       name: '@agent-studio/plugin-dsh-codex'
     - id: studio-dsh-codex-global-file-edit
       name: '@agent-studio/plugin-dsh-codex/global-edit'
+    - id: studio-dsh-codex-prompt-mode
+      name: '@agent-studio/plugin-dsh-codex/prompt-mode'
+      config:
+        defaultMode: natural
     - id: studio-dsh-codex-prompt-renderer
       name: '@agent-studio/plugin-dsh-codex/prompt-renderer'
     - id: studio-dsh-codex-model-prompts

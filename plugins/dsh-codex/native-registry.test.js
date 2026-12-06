@@ -109,6 +109,22 @@ async function fixture(t) {
 test('real DSH registry and native executor integration', {
   skip: hostInstalled ? false : 'Optional host fixture is absent; run npm ci --prefix tests/host, then node --test native-registry.test.js.',
 }, async t => {
+  await t.test('prompt mode service can be supplied after the prompt plugins start', async t => {
+    const h = await fixture(t)
+    await h.mount(renderer)
+    await h.mount(modelPrompts)
+    await h.mount(behavior)
+    await h.ctx.systemPrompt.assemble()
+    let mode = 'natural'
+    const removeMode = h.ctx.provide('studioPromptMode', { modeFor: () => mode })
+    t.after(removeMode)
+    const natural = await h.ctx.systemPrompt.assemble()
+    assert.ok(!natural.sections.some(section => section.text === behavior.GLOBAL_AGENT_RULES))
+    mode = 'strict'
+    const strict = await h.ctx.systemPrompt.assemble()
+    assert.ok(strict.sections.some(section => section.text === behavior.GLOBAL_AGENT_RULES))
+  })
+
   await t.test('delegation descriptions are visible only where the original tools are admitted', async t => {
     const h = await fixture(t)
     const agent = h.scope()

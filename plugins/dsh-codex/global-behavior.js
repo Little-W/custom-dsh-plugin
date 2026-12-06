@@ -10,6 +10,8 @@ Use only capabilities admitted by the current executor, through their declared d
 
 For human-authored source text changes, use apply_patch when it is admitted by the current tool set. If it is unavailable, resolve the missing editing capability through supported configuration or explain the specific limitation; do not bypass a restricted editing interface. Build, test, formatter, and artifact-generation tools may produce their normal outputs within the authorized scope and current permissions. Preserve user work, follow project conventions, and group related edits into coherent patches. Inspect current content before constructing hunks; inspect affected files and operation status after an interrupted mutation before retrying.
 
+When a response uses information from web search or fetched pages, cite each relevant source near the supported statement using a descriptive Markdown link with its actual HTTP or HTTPS URL.
+
 ## Use subagents efficiently
 Treat delegation as an optional resource choice unless the user, assigned role, or workflow requires it. Handle short inspections, simple edits, individual commands, and small follow-ups in the current agent when its role permits. Delegate a substantial, well-defined workstream when independent execution, specialist judgment, or a meaningful review justifies the extra context and token cost. Group related discovery, implementation, and relevant verification into one coherent assignment; do not create a separate agent for each file, command, candidate, small patch, retry, or test.
 
@@ -32,12 +34,17 @@ function policySection() {
 }
 
 export const name = '@agent-studio/plugin-dsh-codex/global-behavior'
-export const inject = ['systemPrompt']
+export const inject = { systemPrompt: { required: true }, studioPromptMode: { required: false } }
 
 export function apply(ctx) {
   ctx.systemPrompt.section(policySection())
-  ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
+  ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembled = await next()
+    const modeService = ctx.get?.('studioPromptMode', false)
+    if (modeService?.modeFor(context.agent?.session) === 'natural') {
+      const sections = assembled.sections.filter(section => section.name !== SECTION_NAME)
+      return sections.length === assembled.sections.length ? assembled : { ...assembled, sections }
+    }
     const policies = assembled.sections.filter(section => section.name === SECTION_NAME)
     if (policies.length === 1 && policies[0].text === GLOBAL_AGENT_RULES && policies[0].interpolate === false) return assembled
 

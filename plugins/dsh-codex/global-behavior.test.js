@@ -19,7 +19,7 @@ function mountPolicy() {
 }
 
 test('global behavior mounts without shell, filesystem, or a preset-specific service', () => {
-  assert.deepEqual(inject, ['systemPrompt'])
+  assert.deepEqual(inject, { systemPrompt: { required: true }, studioPromptMode: { required: false } })
   const { sections } = mountPolicy()
   assert.equal(sections.size, 1)
   const policy = sections.get(POLICY_NAME)

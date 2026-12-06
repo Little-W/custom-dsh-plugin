@@ -43,10 +43,17 @@ export function renderToolDefinitions({ tools = [], ptc = false } = {}) {
   ].join('\n')
 }
 
-export function renderToolGuidance({ tools = [], ptc = false, includeDefinitions = false } = {}) {
+export function renderToolGuidance({ tools = [], ptc = false, includeDefinitions = false, promptMode = 'strict' } = {}) {
   const admitted = admittedTools(tools)
   const byName = new Map(admitted.map(tool => [tool.name, tool]))
-  const lines = [
+  const natural = promptMode === 'natural'
+  const lines = natural ? [
+    '## Tools in this session',
+    'Use these tools when they help. The active role, plan limits, permissions, cancellation, and goals still apply.',
+    ptc
+      ? 'Code runs through run_code. Other capabilities are available through the supplied code interface.'
+      : 'Call the tools declared for this session.',
+  ] : [
     '## DSH execution contract',
     'Use the current executor declarations and their exact schemas. Current role, plan/read-only restrictions, permissions, cancellation, and goal lifecycle instructions remain authoritative. This plugin adds capabilities, not a separate assistant role or an authorization grant.',
     ptc
@@ -59,17 +66,23 @@ export function renderToolGuidance({ tools = [], ptc = false, includeDefinitions
     if (!tool) continue
     described.add(tool.name)
     const parameters = parameterNames(tool)
-    lines.push(`- ${label}: ${tool.name}${parameters.length ? ` (arguments: ${parameters.join(', ')})` : ''}${ptc ? ' through the supplied SDK' : ''}.`)
+    lines.push(`- ${label}: ${tool.name}${parameters.length ? ` (arguments: ${parameters.join(', ')})` : ''}${ptc ? (natural ? ' through the supplied code interface' : ' through the supplied SDK') : ''}.`)
   }
   const otherNames = admitted.filter(tool => !described.has(tool.name) && tool.name !== 'run_code').map(tool => tool.name)
-  if (otherNames.length) lines.push(`- Other admitted capabilities${ptc ? ' through the supplied SDK' : ''}: ${otherNames.join(', ')}. Follow their executor-provided schemas.`)
+  if (otherNames.length) lines.push(`- Other admitted capabilities${ptc && !natural ? ' through the supplied SDK' : ''}: ${otherNames.join(', ')}. ${natural ? 'Follow their declared schemas.' : 'Follow their executor-provided schemas.'}`)
   if (['bash', 'pwsh', 'shell', 'exec_command'].some(name => byName.has(name))) {
-    lines.push('Use the available shell for execution and broader discovery. If installed, rg and rg --files support bounded searches. Quote command data safely, check exit status, and follow the native job protocol using only returned identifiers.')
+    lines.push(natural
+      ? 'Use the available shell for execution and discovery. Quote command data safely and check the exit status.'
+      : 'Use the available shell for execution and broader discovery. If installed, rg and rg --files support bounded searches. Quote command data safely, check exit status, and follow the native job protocol using only returned identifiers.')
   }
   if (byName.has('apply_patch')) {
-    lines.push(`For manual source and text-file edits, use apply_patch${ptc ? ' through the supplied SDK' : ''}. Follow the global editing policy. Build, test, formatting, and media tools may produce their normal artifacts within the same execution restrictions.`)
+    lines.push(natural
+      ? `For hand-written text changes, use apply_patch${ptc ? ' through the supplied code interface' : ''} when it is available. Build, test, and formatting tools can create their usual outputs.`
+      : `For manual source and text-file edits, use apply_patch${ptc ? ' through the supplied SDK' : ''}. Follow the global editing policy. Build, test, formatting, and media tools may produce their normal artifacts within the same execution restrictions.`)
   } else {
-    lines.push('No text-patch capability is admitted in this step. Continue permitted inspection or explanation; do not invent an editing API or bypass the current tool restrictions with shell writes.')
+    lines.push(natural
+      ? 'No tool here can change text files. Keep working with the tools you have and explain the limit when it matters.'
+      : 'No text-patch capability is admitted in this step. Continue permitted inspection or explanation; do not invent an editing API or bypass the current tool restrictions with shell writes.')
   }
   if (includeDefinitions) {
     const definitions = renderToolDefinitions({ tools: admitted, ptc })
@@ -80,6 +93,9 @@ export function renderToolGuidance({ tools = [], ptc = false, includeDefinitions
 
 const FILE_LINK_POLICY = `## Local file links
 When linking a local file, use its confirmed absolute filesystem path. An optional DSH single-line fragment uses this format: [file.ext](/absolute/path/file.ext#L24). Do not invent a path or line number, use a line range, or substitute an editor URI.`
+
+const NATURAL_WRITING_GUIDANCE = `## Wording for clarity
+Use one main term for each idea. Give the full name and, when helpful, the abbreviation on first use, then keep the same wording. Prefer established standard terms over paraphrases, and use common words and full forms; explain a technical term briefly when it first appears. When editing text, keep data, formulas, results, and source details unchanged. Adjust wording to its context, and keep headings, table labels, figure captions, and references consistent. When evidence is insufficient, keep the original wording and mark it as "to be confirmed".`
 
 // Imported model templates are style inputs, not a second execution policy.
 // Explicit Codex imports admit only known style sections. Unknown headings and
@@ -151,7 +167,7 @@ export function render(template, options = {}) {
   })
   for (const key of ['model', 'provider']) if (typeof options[key] === 'string') text = text.replaceAll(`{{${key}}}`, options[key])
   if (!inserted) text = [text, guidance].filter(Boolean).join('\n\n')
-  return `${text.trim()}\n\n${FILE_LINK_POLICY}`
+  return options.promptMode === 'natural' ? `${text.trim()}\n\n${NATURAL_WRITING_GUIDANCE}` : `${text.trim()}\n\n${FILE_LINK_POLICY}`
 }
 
 export function compose(original, rendered, mode = 'append') {

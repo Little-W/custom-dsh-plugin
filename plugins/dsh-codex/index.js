@@ -1,7 +1,9 @@
-import sharp from 'sharp'
 import { randomUUID } from 'node:crypto'
 import path, { basename, win32 } from 'node:path'
 import { appendGuidance, observeTools, registryIdentity, withDisposal } from './tool-lifecycle.js'
+import { installRustKernel, rustBash, rustRead, rustSearch } from './rust-kernel/integration.js'
+import { registerLinkPreview } from './link-preview.js'
+import { commandToolChanges, codeToolChanges } from './command-tools.js'
 
 export const name = '@agent-studio/plugin-dsh-codex'
 // Image services are optional and are checked only for an SVG invocation.
@@ -100,6 +102,7 @@ function svgReadChanges(original, getContext) {
 
       const maxDimension = Math.max(1, attachments.imageLimits.maxImageDimension)
       const maxPixels = Math.max(1, attachments.imageLimits.maxImagePixels)
+      const { default: sharp } = await import('sharp')
       const { data, info } = await sharp(Buffer.from(svg), { limitInputPixels: maxPixels, density: 96 })
         .resize({ width: maxDimension, height: maxDimension, fit: 'inside', withoutEnlargement: true })
         .png()
@@ -206,6 +209,7 @@ function releaseDirectoryTool(registry, shared, ctx) {
 function readChanges(original, getContext) {
   const nativeExecute = original.execute
   const nativeOutput = original.output
+  const rustCompatible = Boolean(original.description === 'Read a UTF-8 text file and return line-numbered content.' && nativeOutput?.schema?.properties?.lines && nativeOutput?.schema?.properties?.totalLines && original.parameters?.properties?.file_path)
   const imageResultSchema = {
     type: 'object', additionalProperties: false,
     required: ['__dshImageRead', 'path', 'content'],
@@ -225,7 +229,8 @@ function readChanges(original, getContext) {
     },
     async execute(args, exec) {
       try {
-        return await nativeExecute.call(this, args, exec)
+        const ctx = getContext()
+        return rustCompatible ? await rustRead(ctx, args, exec, () => nativeExecute.call(this, args, exec)) : await nativeExecute.call(this, args, exec)
       } catch (error) {
         const ctx = getContext()
         if (!ctx || exec.signal?.aborted) throw error
@@ -260,13 +265,14 @@ function readChanges(original, getContext) {
   }
 }
 
-function searchChanges(original) {
+function searchChanges(original, getContext) {
   const nativeExecute = original.execute
+  const rustCompatible = Boolean(original.description?.startsWith('Search file contents with a ripgrep regular expression.') && original.output?.schema?.properties?.matches && original.parameters?.properties?.pattern)
   return {
     description: appendGuidance(original.description, SEARCH_GUIDANCE),
     async execute(args, exec) {
       try {
-        return await nativeExecute.call(this, args, exec)
+        return rustCompatible ? await rustSearch(getContext(), 'grep', args, exec, () => nativeExecute.call(this, args, exec)) : await nativeExecute.call(this, args, exec)
       } catch (error) {
         if (exec.signal?.aborted) throw error
         const message = `${error?.message ?? error}\n${String(error?.cause ?? '')}`
@@ -285,15 +291,29 @@ function searchChanges(original) {
 /** Global capability enhancements. Personas and executor policy stay with DSH. */
 export function apply(ctx) {
   if (mounted.has(ctx)) return mounted.get(ctx)
-  const stopObserving = observeTools(ctx, name, ['read', 'grep', 'read_image', 'subagent', 'subagent_fork', 'spawn_teammate'], (tool, getContext) => {
+  const removeLinkPreview = ctx.inject?.(['connection'], scope => registerLinkPreview(scope))
+  const removeRustKernel = installRustKernel(ctx)
+  const stopObserving = observeTools(ctx, name, ['bash', 'run_code', 'read', 'glob', 'grep', 'read_image', 'subagent', 'subagent_fork', 'spawn_teammate'], (tool, getContext) => {
     if (typeof tool.execute !== 'function') return undefined
+    if (tool.name === 'bash') {
+      const original = tool.execute
+      return commandToolChanges(tool, getContext, rustBash) ?? { execute(args, exec) { return rustBash(getContext(), args, exec, () => original.call(this, args, exec)) } }
+    }
+    if (tool.name === 'run_code') return codeToolChanges(tool)
     if (tool.name === 'read') return readChanges(tool, getContext)
-    if (tool.name === 'grep') return searchChanges(tool)
+    if (tool.name === 'grep') return searchChanges(tool, getContext)
+    if (tool.name === 'glob') {
+      if (!tool.description?.startsWith('Find files, not directories, whose paths match a glob pattern,') || !tool.output?.schema?.properties?.root || !tool.output?.schema?.properties?.paths || !tool.parameters?.properties?.pattern) return undefined
+      const original = tool.execute
+      return { execute(args, exec) { return rustSearch(getContext(), 'glob', args, exec, () => original.call(this, args, exec)) } }
+    }
     if (tool.name === 'read_image') return svgReadChanges(tool, getContext)
     return { description: appendGuidance(tool.description, DELEGATION_GUIDANCE) }
   })
   const removeListDir = registerListDir(ctx)
   const dispose = withDisposal(ctx, () => {
+    if (typeof removeLinkPreview === 'function') removeLinkPreview()
+    if (typeof removeRustKernel === 'function') removeRustKernel()
     if (typeof removeListDir === 'function') removeListDir()
     stopObserving()
     mounted.delete(ctx)
