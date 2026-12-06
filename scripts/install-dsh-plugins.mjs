@@ -33,7 +33,7 @@ const log = await readFile(logPath, 'utf8')
 const desktopExecutable = process.env.DSH_DESKTOP_EXECUTABLE || latestMatch(log, /^.*execPath=(.+)$/gm, 'Desktop executable')
 const dshEntryPath = latestMatch(log, /^.*loading=(.+\/bin\.js)$/gm, 'DSH entry path')
 const dshHome = process.env.DSH_HOME || latestMatch(log, /^.*DSH_HOME=(.+)$/gm, 'DSH_HOME') || dshHomeDefault
-const appAsarMatch = dshEntryPath.match(/^(.*\/resources\/app\.asar)\/node_modules\//)
+const appAsarMatch = dshEntryPath.match(/^(.*\/resources\/(?:node-runtime\/)?app\.asar)\/node_modules\//)
 if (!appAsarMatch) throw new Error(`Cannot locate app.asar from DSH entry: ${dshEntryPath}`)
 const appAsar = appAsarMatch[1]
 

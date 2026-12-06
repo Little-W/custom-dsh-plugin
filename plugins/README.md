@@ -6,6 +6,8 @@
 
 - `blue-theme`：DeepSeek 蓝色主题，使用 DSH 官方主题令牌服务。
 - `dsh-codex`：按模型加载 OpenAI 原文模板或通用基础指令，按 DSH 工具渲染、替换或追加；支持全模式自主探索、持续执行和批量编辑，以及限量目录列表、SVG 查看和搜索容错。
+- `visual-workflow`：通过画布设计和运行智能体工作流，管理模板、角色、团队和暂停恢复。
+- `better-paseo-tasks-workbench`：会话状态看板、会话打开与处理、停止、归档和恢复，并支持手机单列浏览。
 - `batch-install`：扫描本地插件文件夹并一次安装全部有效插件。
 - `eda-project`：EDA 项目设置和脚本工具箱。
 - `eda-tools`：EDA MCP 工具与子进程服务。

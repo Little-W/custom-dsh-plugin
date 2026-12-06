@@ -14,6 +14,7 @@
 - `plugins/data-storage`：选择 DSH 数据目录，迁移数据，打包备份并恢复。
 - `plugins/opencode-provider`：OpenCode 模型目录、提供商设置和模型调用。
 - `plugins/visual-workflow`：可视化工作流设计、运行与断点续跑。
+- `plugins/better-paseo-tasks-workbench`：将 Better Paseo 的会话任务看板与会话处理界面接入 DSH 工作台，支持响应式手机布局。
 - `plugins/session-features`：保存任务与排队消息，支持暂停、继续、消息撤回和中断恢复；稳定合并思考组，并可隐藏全部思考气泡。
 - `plugins/session-workspace-settings`：工作区目录和会话管理。
 - `plugins/web-search`：可配置的网页搜索。
