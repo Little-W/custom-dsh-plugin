@@ -18,6 +18,8 @@ import { CHUNK_OVERLAP_DEFAULT, CHUNK_SIZE_DEFAULT, chunkText } from './chunker.
 import { dotProduct } from './engine.js';
 /** 检索返回条数上限：请求的 topK 超过该值只按上限返回（调用方据此上报截断）。 */
 export const SEARCH_TOP_K_MAX = 50;
+/** Bound inference-time memory while retaining the completed vectors in the index. */
+export const EMBEDDING_BATCH_SIZE = 64;
 /**
  * 简易中英混合分词（BM25 词袋）：
  *   - 连续 ASCII 字母/数字/下划线 → 一个词（小写）；
@@ -115,9 +117,12 @@ export class VectorIndex {
             await input.engine.ensureReady();
             if (input.engine.source !== 'bm25') {
                 try {
-                    const vectors = await input.engine.embed(chunks.map((chunk) => chunk.text));
-                    for (let i = 0; i < chunks.length; i += 1) {
-                        chunks[i].vector = Array.from(vectors[i]);
+                    for (let offset = 0; offset < chunks.length; offset += EMBEDDING_BATCH_SIZE) {
+                        const batch = chunks.slice(offset, offset + EMBEDDING_BATCH_SIZE);
+                        const vectors = await input.engine.embed(batch.map((chunk) => chunk.text));
+                        for (let i = 0; i < batch.length; i += 1) {
+                            batch[i].vector = Array.from(vectors[i]);
+                        }
                     }
                     source = 'embedding';
                     dimension = input.engine.dimension;

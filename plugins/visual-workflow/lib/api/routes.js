@@ -31,6 +31,8 @@ import { CatalogEndpoints } from './catalog.js';
 import { RunEndpoints } from './runs.js';
 import { RuntimeEndpoints } from './runtime.js';
 import { SchedulerEndpoints } from './scheduler.js';
+import { readTeamDirectory } from '../team/directory.js';
+import { readMappingSettings, saveMappingSettings, mapTeamToWorkflow } from '../team/mapping.js';
 /** GUI API 最终类：全部端点方法由端点组汇聚（端点白名单由共享协议常量派生）。 */
 export class VisualWorkflowApi extends VisualWorkflowApiBase {
 }
@@ -215,7 +217,11 @@ export function registerRoutes(ctx, host) {
                     await streamServiceDebugEndpoint(host, args, res, httpReq);
                     return;
                 }
-                const value = await api.handle(endpoint, args);
+                const value = endpoint === 'team-directory' ? await readTeamDirectory(ctx, undefined, { cacheDir: host.config?.dataDir })
+                    : endpoint === 'team-map-settings' ? await readMappingSettings(host)
+                    : endpoint === 'team-map-settings-save' ? await saveMappingSettings(host, args)
+                    : endpoint === 'team-map-generate' ? await mapTeamToWorkflow(ctx, host, args.sessionId)
+                    : await api.handle(endpoint, args);
                 sendJson(res, 200, { ok: true, value });
             }
             catch (error) {

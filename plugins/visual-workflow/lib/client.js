@@ -12480,6 +12480,14 @@ window.__ModuleLoader__.load({
 			] });
 		}
 		// src/client/components/panels/inspector/Inspector.tsx
+		function LiveAgentModel({ sessionId, models, nativeRemote }) {
+			const h = react.default.createElement;
+			const [key, setKey] = react.useState(''), [effort, setEffort] = react.useState(''), [message, setMessage] = react.useState(''), [busy, setBusy] = react.useState(false);
+			react.useEffect(() => { setKey(''); setEffort(''); setMessage(''); }, [sessionId]);
+			const model = models.find(item => `${item.provider}\n${item.model}` === key);
+			const save = async () => { if (!model || busy) return; setBusy(true); try { const service = nativeRemote?.session; if (!service?.selectModel) throw new Error('会话模型设置服务不可用'); const result = await service.selectModel({ sessionId, provider:model.provider, model:model.model, ...(effort ? {reasoningEffort:effort} : {}) }); if (!result?.ok) throw new Error(result?.error?.message || '模型设置失败'); setMessage('已更新智能体模型'); } catch(e) { setMessage(String(e.message ?? e)); } finally { setBusy(false); } };
+			return h('section',{className:'wf-live-model'},h('h4',null,'当前智能体模型'),h('select',{value:key,onChange:e=>{setKey(e.target.value);setEffort('')}},h('option',{value:''},'选择模型'),models.map(item=>h('option',{key:`${item.provider}/${item.model}`,value:`${item.provider}\n${item.model}`},`${item.provider} / ${item.modelName||item.model}`))),h('select',{value:effort,onChange:e=>setEffort(e.target.value)},h('option',{value:''},'默认思考强度'),(model?.efforts??[]).map(item=>h('option',{key:item.id,value:item.id},item.name))),h('button',{type:'button',disabled:!model||busy,onClick:save},'应用到智能体'),message&&h('p',{role:'status'},message));
+		}
 		function Inspector(props) {
 			const { copy: t, open, width, editorData, presets, models, combos, flowMeta, flowTemplates = [], onPatch, onDelete, onSave, onCollapse, maxActiveSubagents, onSaveAsTemplate, onDuplicateTemplate, onPromote, promoteLocked, onOpenVersions, onRollbackVersion, onCloseVersions, assetVersions, onCopyProxy, onRemoveMember, onFilesPicked, onLoadMd, onLoadGroupMd, onTestDb, saveDisabled, importBusy } = props;
 			const [versionsAssetId, setVersionsAssetId] = (0, react.useState)(null);
@@ -12514,6 +12522,7 @@ window.__ModuleLoader__.load({
 							isParent: editorData.isParent === true,
 							showCombos: editorData.isParent !== true
 						});
+						if (props.runtimeTargetId) content = (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [content, (0, react_jsx_runtime.jsx)(LiveAgentModel, { sessionId: props.runtimeTargetId, models, nativeRemote: props.nativeRemote })] });
 						break;
 					case "task":
 						content = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TaskForm, {
@@ -13239,20 +13248,7 @@ window.__ModuleLoader__.load({
 									setReferencesOpen(false);
 								}
 							}),
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "wf-docitem__icon wf-node-palette__icon",
-									"aria-hidden": true,
-									children: NODE_KIND_ICONS.proxy
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "wf-docitem__texts",
-									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "wf-docitem__label",
-										children: String(node.data.label || node.id)
-									})
-								})
-							]
+							children: String(node.data.label || node.id)
 						}) }, node.id))
 					}) : null
 				]
@@ -13272,6 +13268,7 @@ window.__ModuleLoader__.load({
 				key: "workflow",
 				icon: "▦"
 			},
+			{ key: "team", icon: "♙" },
 			{
 				key: "role",
 				icon: "◆"
@@ -13347,6 +13344,7 @@ window.__ModuleLoader__.load({
 				};
 			}
 			const sections = [];
+			if (libTab === "team") return { tabs: TAB_DEFS.map(def => ({ ...def, label: t.libTab[def.key] })), sections, emptyHint: null };
 			if (librarySource === "asset") {
 				if (libTab === "workflow") {
 					sections.push({
@@ -13634,7 +13632,8 @@ window.__ModuleLoader__.load({
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: "wf-docrail__list",
 						children: [
-							props.onPlaceBasicNode && !props.canPlaceNodes ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+							libTab === "team" ? (0, react_jsx_runtime.jsx)(TeamSessionList, { data: props.teamDirectory, error: props.teamError, selected: props.teamSelected, onSelect: props.onSelectTeam, query: libSearch }) : null,
+							libTab !== "team" && props.onPlaceBasicNode && !props.canPlaceNodes ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 								className: "wf-docitem",
 								type: "button",
 								onClick: () => onCreateNew("workflow", "flowTemplate"),
@@ -13807,7 +13806,7 @@ window.__ModuleLoader__.load({
 							] }, section.key))
 						]
 					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					libTab !== "team" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 						className: "wf-lib-source",
 						role: "tablist",
 						"aria-label": t.libSourceAria,
@@ -13819,7 +13818,7 @@ window.__ModuleLoader__.load({
 							onClick: () => onSetLibrarySource(def.key),
 							children: t[def.labelKey]
 						}, def.key))
-					})
+					}) : null
 				]
 			});
 		}
@@ -13856,6 +13855,7 @@ window.__ModuleLoader__.load({
 								onChange: (event) => onSetLibSearch(event.target.value)
 							})
 						}),
+						libTab === "team" ? (0, react_jsx_runtime.jsx)(TeamSessionList, { data: props.teamDirectory, error: props.teamError, selected: props.teamSelected, onSelect: props.onSelectTeam, query: libSearch }) : null,
 						model.emptyHint ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 							className: "wf-hint",
 							children: model.emptyHint
@@ -13926,6 +13926,7 @@ window.__ModuleLoader__.load({
 			}, []);
 			const statusText = isMode2 && serviceStatus ? serviceStatus.status === "running" ? serviceStatus.port ? `${t.serviceRunning} · ${serviceStatus.port}` : t.serviceStarting : serviceStatus.status === "crashed" ? t.serviceCrashed : t.serviceStopped : null;
 			const statusRunning = serviceStatus?.status === "running";
+			if (props.teamControls) return (0, react_jsx_runtime.jsxs)("div", { className: "wf-toolbar", children: [(0, react_jsx_runtime.jsx)("button", { type: "button", className: "wf-btn wf-iconbtn is-ghost wf-toolbar__panels", title: t.togglePanels, "aria-label": t.togglePanels, onClick: onTogglePanels, children: "☰" }), props.teamControls] });
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: "wf-toolbar",
 				children: [
@@ -17159,6 +17160,34 @@ window.__ModuleLoader__.load({
 				stop
 			};
 		}
+		function MappingSettings({ view }) {
+			const h=react.default.createElement, [models,setModels]=react.useState([]), [key,setKey]=react.useState(''), [message,setMessage]=react.useState(''), [busy,setBusy]=react.useState(false);
+			react.useEffect(()=>{ if(view==='summary')return; Promise.all([remoteCall('models',{}),remoteCall('team-map-settings',{})]).then(([items,settings])=>{setModels(Array.isArray(items)?items:[]);setKey(settings.provider&&settings.model?`${settings.provider}\n${settings.model}`:'')}).catch(e=>setMessage(String(e.message??e))); },[view]);
+			if(view==='summary')return h('span',null,'配置团队关系生成工作流时使用的模型');
+			const save=async()=>{ const entry=models.find(item=>`${item.provider}\n${item.model}`===key);if(!entry)return;setBusy(true);try{await remoteCall('team-map-settings-save',{provider:entry.provider,model:entry.model});setMessage('模型设置已保存')}catch(e){setMessage(String(e.message??e))}finally{setBusy(false)}};
+			return h('div',{className:'wf-mapping-settings'},h('label',null,'团队流程生成模型',h('select',{value:key,onChange:e=>setKey(e.target.value)},h('option',{value:''},'选择模型'),models.map(item=>h('option',{key:`${item.provider}/${item.model}`,value:`${item.provider}\n${item.model}`},`${item.provider} / ${item.modelName||item.model}`)))),h('button',{disabled:busy||!key,onClick:save},'保存模型设置'),message&&h('p',{role:'status'},message));
+		}
+		function TeamFlowPreview({ flow, copy, onNodeSelect }) {
+			const canvas = react.useMemo(() => flowToCanvas(flow), [flow]);
+			return (0, react_jsx_runtime.jsx)("div", { className: "wf-team-flow-canvas", onClickCapture: event => { const node = event.target.closest?.('[data-wf-node-id]'); if (node && event.currentTarget.contains(node)) onNodeSelect?.(node.getAttribute('data-wf-node-id')); }, children: (0, react_jsx_runtime.jsx)(GraphCanvas, { documentKey: `team:${flow.id}`, nodes: canvas.nodes, edges: canvas.edges, copy, mode: "mode1", runStatusByNode: {}, highlightedNodeIds: [], readOnly: true, onInit: () => {}, onNodeSelect: () => {}, onEdgeSelect: () => {}, onPaneClick: () => {}, fitLabel: copy.fitView, zoomInLabel: copy.zoomIn, zoomOutLabel: copy.zoomOut, emptyHint: copy.emptyHint, workflowCaption: flow.name ?? "" }) });
+		}
+		function TeamSessionList({ data, error, selected, onSelect, query }) {
+			const h = react.default.createElement, needle = String(query ?? '').trim().toLowerCase();
+			const teams = (data?.teams ?? []).filter(team => [team.title, team.cwd, team.id].some(value => String(value ?? '').toLowerCase().includes(needle)));
+			return h('div', { className: 'wf-team-session-list', 'aria-label': '团队会话' }, h('div', { className: 'wf-docgroup' }, '团队会话'), error && h('div', { role: 'alert', className: 'wf-hint' }, error), !data && !error && h('div', { className: 'wf-hint' }, '正在读取会话…'), data?.errors?.length > 0 && h('div', { role: 'status', className: 'wf-hint' }, `${data.errors.length} 个会话读取失败`), data && teams.length === 0 && h('div', { className: 'wf-hint' }, needle ? '没有匹配的团队会话' : '没有使用智能体团队的会话'), teams.map(item => h('button', { type: 'button', key: item.id, className: `wf-docitem${item.id === selected ? ' is-active' : ''}`, 'aria-pressed': item.id === selected, onClick: () => onSelect(item.id) }, h('span', { className: 'wf-docitem__icon', 'aria-hidden': true }, '♙'), h('span', { className: 'wf-docitem__texts' }, h('span', { className: 'wf-docitem__label' }, item.title), h('span', { className: 'wf-docitem__path' }, `${item.members.length} 个成员 · ${item.cwd}`)))));
+		}
+		function TeamManager({ remote, nativeRemote, workflows, models, onOpenWorkflow, onGenerated, data, selected, refresh, copy, graphCopy, panelsCollapsed, onTogglePanels }) {
+			const h=react.default.createElement;
+			const [memberId,setMemberId]=react.useState(''),[modelKey,setModelKey]=react.useState(''),[effort,setEffort]=react.useState(''),[busy,setBusy]=react.useState(false),[message,setMessage]=react.useState(''),[mode,setMode]=react.useState('family'),[settingsOpen,setSettingsOpen]=react.useState(false);
+			react.useEffect(()=>{setMemberId('');setMessage('')},[selected]);
+			const team=data?.teams?.find(item=>item.id===selected), active=team&&(memberId===team.id?{id:team.id,name:'父智能体',model:team.model}:team.members.find(item=>item.id===memberId)), flow=team&&workflows.find(item=>item.sessionId===team.id), model=models.find(item=>`${item.provider}\n${item.model}`===modelKey);
+			const choose=member=>{setMemberId(member.id);setMessage('');setModelKey(member.model?.provider&&member.model?.model?`${member.model.provider}\n${member.model.model}`:'');setEffort(member.model?.reasoningEffort??'')};
+			const save=async()=>{if(!active||!model||busy)return;setBusy(true);setMessage('');try{const service=nativeRemote?.session;if(!service?.selectModel)throw Error('会话模型设置服务不可用');const result=await service.selectModel({sessionId:active.id,provider:model.provider,model:model.model,...(effort?{reasoningEffort:effort}:{})});if(!result?.ok)throw Error(result?.error?.message??'模型设置失败');setMessage('模型设置已保存');refresh()}catch(e){setMessage(String(e.message??e))}finally{setBusy(false)}};
+			const generate=async()=>{if(!team||busy)return;setBusy(true);setMessage('');try{await remote.call('team-map-generate',{sessionId:team.id},{timeoutMs:120000});await onGenerated();setMode('flow');setMessage('工作流已生成')}catch(e){setMessage(String(e.message??e))}finally{setBusy(false)}};
+			const modes=h('div',{className:'wf-team-modes',role:'tablist','aria-label':'团队视图'},h('button',{type:'button',role:'tab','aria-selected':mode==='family',onClick:()=>setMode('family')},'谱系图'),h('button',{type:'button',role:'tab','aria-selected':mode==='flow',onClick:()=>setMode('flow')},'流程图'));
+			const controls=h(react.default.Fragment,null,mode==='flow'&&h('button',{className:'wf-btn',disabled:!team||busy,onClick:generate},busy?'正在生成…':'映射当前团队关系到流程图'),mode==='flow'&&flow&&h('button',{className:'wf-btn',onClick:()=>onOpenWorkflow(flow.id)},'打开工作流实例'),h('button',{className:'wf-btn',onClick:()=>setSettingsOpen(!settingsOpen)},'生成模型设置'),h('button',{className:'wf-btn',onClick:refresh},'刷新'));
+			return h('div',{className:'wf-team-page'},h(Toolbar,{copy,panelsCollapsed,onTogglePanels,teamControls:controls}),settingsOpen&&h(MappingSettings,{}),h('div',{className:'wf-team-body'},h('main',{className:'wf-team-graph'},modes,team?h(react.default.Fragment,null,h('div',{className:'wf-team-title'},h('h2',null,team.title)),mode==='family'?h('div',{className:'wf-team-tree'},h('button',{className:'wf-team-node wf-team-lead',onClick:()=>choose({id:team.id,model:team.model})},h('strong',null,'父智能体'),h('small',null,team.id)),h('div',{className:'wf-team-branches'},team.members.map(member=>h('button',{className:'wf-team-node',key:member.id,onClick:()=>choose(member)},h('strong',null,member.name),h('small',null,member.description||member.id),h('small',null,member.phase))))):flow?h(TeamFlowPreview,{flow,copy:graphCopy,onNodeSelect:id=>{const node=flow.nodes?.find(item=>item.id===id);const member=node?.data?.teamSessionId===team.id?{id:team.id,model:team.model}:team.members.find(item=>item.id===node?.data?.teamSessionId);if(member)choose(member)}}):h('p',{className:'wf-team-empty'},'此会话没有流程'),message&&h('p',{role:'status'},message)):h('p',null,'选择团队会话查看成员关系')),active&&h('aside',{className:'wf-team-inspector'},h('h3',null,active.name),h('p',null,active.id),h('label',null,'模型',h('select',{value:modelKey,onChange:e=>{setModelKey(e.target.value);setEffort('')}},h('option',{value:''},'选择模型'),models.map(item=>h('option',{key:`${item.provider}/${item.model}`,value:`${item.provider}\n${item.model}`},`${item.provider} / ${item.modelName||item.model}`)))),h('label',null,'思考强度',h('select',{value:effort,onChange:e=>setEffort(e.target.value)},h('option',{value:''},'默认'),(model?.efforts??[]).map(item=>h('option',{key:item.id,value:item.id},item.name)))),h('button',{disabled:busy||!model,onClick:save},busy?'正在保存…':'保存模型设置'))));
+		}
 		// src/client/studio/StudioLayout.tsx
 		/** 工作台渲染层（JSX 组合 + 自动布局接线与弹层装配；数据/回调全部来自 props）。 */
 		function StudioLayout(props) {
@@ -17168,6 +17197,12 @@ window.__ModuleLoader__.load({
 				modeName
 			}), [t, modeName]);
 			const [mobilePane, setMobilePane] = (0, react.useState)("canvas");
+			const [teamDirectory, setTeamDirectory] = (0, react.useState)(null);
+			const [teamError, setTeamError] = (0, react.useState)("");
+			const [teamSelected, setTeamSelected] = (0, react.useState)("");
+			const refreshTeam = (0, react.useCallback)(async () => { setTeamError(""); try { const value = await remote.call("team-directory", {}); setTeamDirectory(value); setTeamSelected(old => value.teams.some(item => item.id === old) ? old : value.teams[0]?.id ?? ""); } catch (error) { setTeamError(String(error?.message ?? error)); } }, [remote]);
+			(0, react.useEffect)(() => { if (state.libTab === "team") void refreshTeam(); }, [state.libTab, refreshTeam]);
+			const onSelectTeam = (id) => { setTeamSelected(id); setMobilePane("canvas"); };
 			const [routingRevision, setRoutingRevision] = (0, react.useState)(0);
 			const [maxActiveSubagents, setMaxActiveSubagents] = (0, react.useState)(void 0);
 			const [subgraphEditorId, setSubgraphEditorId] = (0, react.useState)(null);
@@ -17383,6 +17418,7 @@ window.__ModuleLoader__.load({
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(LeftPanel, {
 								copy: t,
 								...libraryProps,
+								teamDirectory, teamError, teamSelected, onSelectTeam,
 								canvasNodes: state.canvas.nodes,
 								canPlaceNodes: !!state.currentId,
 								onPlaceBasicNode: (kind, position, sourceId) => {
@@ -17414,7 +17450,7 @@ window.__ModuleLoader__.load({
 							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								className: "wf-canvas-shell",
 								ref: canvasShellRef,
-								children: [
+								children: state.libTab === "team" ? [(0, react_jsx_runtime.jsx)(TeamManager, { remote, nativeRemote: props.nativeRemote, workflows: state.workflows, models: state.models, data: teamDirectory, selected: teamSelected, refresh: refreshTeam, copy: t, graphCopy: canvasCopy, panelsCollapsed, onTogglePanels, onOpenWorkflow: props.onOpenTeamWorkflow, onGenerated: props.onTeamGenerated })] : [
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Toolbar, {
 										copy: t,
 										mode: state.mode,
@@ -17545,19 +17581,21 @@ window.__ModuleLoader__.load({
 									}) : null
 								]
 							}),
-							inspectorOpen ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							inspectorOpen && state.libTab !== "team" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 								className: "wf-splitter",
 								role: "separator",
 								"aria-orientation": "vertical",
 								onPointerDown: (event) => panels.beginResize("right", event)
 							}) : null,
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(TextExpandProvider, {
+							state.libTab !== "team" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TextExpandProvider, {
 								host: textExpandHost,
 								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Inspector, {
 									copy: t,
 									open: inspectorOpen || mobilePane === "properties",
 									width: state.panels.rightWidth,
 									editorData,
+									nativeRemote: props.nativeRemote,
+									runtimeTargetId: state.currentKind === "workflow" && editorData?.nodeId ? (editorData.isParent ? currentFlow?.sessionId : state.run.snapshot?.flowId === currentFlow?.id ? state.run.snapshot.nodes?.find(item => item.nodeId === editorData.nodeId)?.childId ?? editorData.data?.teamSessionId : editorData.data?.teamSessionId) : undefined,
 									presets: state.presets,
 									models: state.models,
 									combos: state.combos,
@@ -17614,7 +17652,7 @@ window.__ModuleLoader__.load({
 									saveDisabled: state.mode === "mode2" && toolbarRunning,
 									importBusy: false
 								})
-							})
+							}) : null
 						]
 					}),
 					bottomOpen ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -17627,6 +17665,7 @@ window.__ModuleLoader__.load({
 						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(BottomPanel, {
 							copy: t,
 							...libraryProps,
+							teamDirectory, teamError, teamSelected, onSelectTeam,
 							open: bottomOpen,
 							height: state.panels.bottomHeight
 						})]
@@ -18084,7 +18123,7 @@ window.__ModuleLoader__.load({
 			]);
 		}
 		// src/client/studio/Studio.tsx
-		function Studio({ t, sessionId, remote: remoteProp, onRunImmersive, language, workspacePicker, filePathResolver, onEditSessionDirectory, previewRequest, instanceNavigation }) {
+		function Studio({ t, sessionId, nativeRemote, remote: remoteProp, onRunImmersive, language, workspacePicker, filePathResolver, onEditSessionDirectory, previewRequest, instanceNavigation }) {
 			const defaultRemote = useRemote(t, language);
 			const remote = remoteProp ?? defaultRemote;
 			const { state, dispatch } = useStudioState(sessionId);
@@ -18434,6 +18473,9 @@ window.__ModuleLoader__.load({
 			]);
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(StudioLayout, {
 				t,
+				nativeRemote,
+				onTeamGenerated: () => workflows.loadWorkflows(),
+				onOpenTeamWorkflow: id => guard.guard(() => { const flow = state.workflows.find(item => item.id === id); if (!flow) return; dispatch({ type: "SET_MODE", mode: "mode1" }); workflows.openFlow(flow); dispatch({ type: "SET_LIB_TAB", tab: "workflow" }); }),
 				state,
 				sessionId: state.sessionId,
 				remote,
@@ -18507,6 +18549,7 @@ window.__ModuleLoader__.load({
 			services: "服务",
 			libTab: {
 				workflow: "工作流",
+				team: "团队管理",
 				role: "角色",
 				data: "数据",
 				other: "其他"
@@ -19201,6 +19244,7 @@ window.__ModuleLoader__.load({
 			services: "Services",
 			libTab: {
 				workflow: "Workflows",
+				team: "Agent teams",
 				role: "Agents",
 				data: "Data",
 				other: "Other"
@@ -20173,6 +20217,7 @@ window.__ModuleLoader__.load({
 			}, [ctx]);
 			const directoryEditor = ctx.get?.("sessionDirectoryEditor");
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Studio, {
+				nativeRemote: ctx.get?.("remote"),
 				previewRequest,
 				instanceNavigation: navigation,
 				language: detectLanguage(ctx.get?.("locale") ?? ctx.locale),
@@ -20190,6 +20235,36 @@ window.__ModuleLoader__.load({
 		const styles = [
 			`
 .wf-instance-workspace { margin: 16px 0; padding: 12px; border: 1px solid var(--wf-border); border-radius: 8px; min-width: 0; }
+.wf-team-page { display:flex; flex-direction:column; width:100%; height:100%; min-height:0; color:var(--wf-text,#202631); background:var(--wf-bg,#fff); font-size:14px; }
+.wf-team-node, .wf-team-inspector button, .wf-team-inspector select, .wf-mapping-settings button, .wf-mapping-settings select { font:inherit; border:1px solid var(--wf-border,#e2e5e9); border-radius:8px; padding:8px 12px; background:var(--wf-bg,#fff); color:inherit; cursor:pointer; }
+.wf-team-page button:disabled { opacity:.5; cursor:default; }
+.wf-team-body { display:flex; flex:1; min-height:0; }
+.wf-team-inspector { width:250px; flex:none; overflow:auto; padding:16px; border-left:1px solid var(--wf-border,#e5e7eb); }
+.wf-team-page small { display:block; color:#758092; overflow-wrap:anywhere; }
+.wf-team-graph { position:relative; flex:1; min-width:0; overflow:auto; padding:64px 24px 24px; background:#f8f9fc; }
+.wf-team-title { display:flex; align-items:center; gap:12px; justify-content:space-between; }
+.wf-team-tree { display:flex; flex-direction:column; align-items:center; gap:35px; padding:25px; }
+.wf-team-branches { position:relative; display:flex; flex-wrap:wrap; justify-content:center; gap:18px; }
+.wf-team-branches:before { content:''; position:absolute; top:-18px; left:10%; right:10%; border-top:1px solid #9aa8ba; }
+.wf-team-node { position:relative; width:190px; min-height:70px; text-align:left; box-shadow:0 2px 8px #25395c12; }
+.wf-team-node:not(.wf-team-lead):before { content:''; position:absolute; top:-19px; left:50%; height:18px; border-left:1px solid #9aa8ba; }
+.wf-team-lead:after { content:''; position:absolute; bottom:-36px; left:50%; height:35px; border-left:1px solid #9aa8ba; }
+.wf-team-inspector label { display:flex; flex-direction:column; gap:5px; margin:16px 0; }
+.wf-team-inspector select { width:100%; }
+.wf-team-graph:has(.wf-canvas-stage) { display:flex; flex-direction:column; }
+.wf-team-flow-canvas { display:flex; flex:1; min-height:320px; }
+.wf-team-graph .wf-canvas-stage { flex:1; min-height:320px; }
+.wf-team-modes { position:absolute; top:14px; left:16px; z-index:5; display:inline-flex; gap:2px; padding:3px; border:1px solid var(--wf-border,#e2e5e9); border-radius:8px; background:var(--wf-bg,#fff); box-shadow:0 2px 8px #25395c12; }
+.wf-team-modes button { border:0; border-radius:5px; padding:5px 9px; background:transparent; color:var(--wf-ink-2,#637083); font:inherit; font-size:12px; line-height:18px; cursor:pointer; white-space:nowrap; }
+.wf-team-modes [aria-selected="true"] { background:var(--wf-brand,#527bea); color:#fff; }
+.wf-team-modes button:focus-visible { outline:2px solid var(--wf-brand,#527bea); outline-offset:2px; }
+.wf-team-empty { min-height:240px; display:grid; place-items:center; color:#758092; }
+.wf-mapping-settings { display:flex; align-items:end; gap:12px; padding:12px 16px; }
+.wf-mapping-settings label { display:flex; flex-direction:column; gap:5px; }
+.wf-live-model { display:flex; flex-direction:column; gap:8px; padding:14px 0; border-top:1px solid var(--wf-border,#e5e7eb); }
+.wf-live-model h4 { margin:0; }
+.wf-live-model select,.wf-live-model button { max-width:100%; padding:7px; border:1px solid var(--wf-border,#e5e7eb); border-radius:6px; background:var(--wf-bg,#fff); color:inherit; }
+@media (max-width:760px) { .wf-team-body { flex-direction:column; overflow:auto; } .wf-team-inspector { width:auto; max-height:240px; border:0; } .wf-team-graph { min-height:300px; } }
 .wf-instance-workspace h4 { margin: 0 0 12px; font-size: 13px; font-weight: 600; }
 .wf-instance-workspace dl { margin: 0; display: grid; gap: 4px; }
 .wf-instance-workspace dt { margin-top: 6px; color: var(--wf-ink-2); font-size: 12px; }
@@ -20688,7 +20763,7 @@ g.is-locked .wf-graph__edge-hit {
 .wf-node-palette__references { display: block; flex: none; list-style: none; margin: 0; padding: 0; max-height: 216px; overflow-y: auto; overscroll-behavior: contain; }
 .wf-node-palette__references li { display: block; margin: 0 0 5px; padding: 0; }
 .wf-node-palette__references li:last-child { margin-bottom: 0; }
-.wf-node-palette__references button { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 9px; align-items: center; width: 100%; min-height: 46px; padding: 7px; line-height: 1.4; text-align: left; overflow: hidden; border: 1px solid var(--wf-border); border-radius: 10px; background: transparent; color: var(--wf-ink); cursor: grab; touch-action: none; }
+.wf-node-palette__references button { display: block; width: 100%; min-height: 46px; padding: 7px 10px; line-height: 1.4; font-size: 13px; font-weight: 650; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--wf-border); border-radius: 10px; background: transparent; color: var(--wf-ink); cursor: grab; touch-action: none; }
 .wf-node-palette__references button:hover { background: var(--wf-layer-2); }
 .wf-anchor-menu { position: absolute; z-index: 14; padding: 5px; border: 1px solid var(--wf-border-strong); border-radius: 10px; background: var(--wf-layer); box-shadow: 0 8px 24px color-mix(in srgb, var(--wf-ink) 14%, transparent); }
 .wf-anchor-menu button { border: 0; padding: 7px 14px; border-radius: 6px; background: var(--wf-layer); color: var(--wf-ink); font: inherit; cursor: pointer; }
@@ -21236,6 +21311,7 @@ g.is-locked .wf-graph__edge-hit {
 /* ---- 左栏标签页 ---- */
 .wf-lib-tabs {
   flex: none;
+  overflow-x: auto;
   display: flex;
   gap: 4px;
   padding: 8px 10px 0;
@@ -21243,7 +21319,8 @@ g.is-locked .wf-graph__edge-hit {
 }
 
 .wf-lib-tab {
-  flex: 1;
+  flex: 1 0 auto;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -24332,7 +24409,7 @@ button.wf-sidebar-entry:active {
 		].map((part) => part.trim()).join("\n\n");
 		// src/client/sidebar/footer-entry.tsx
 		/** 入口按钮注册的插槽 key。 */
-		const WORKBENCH_ENTRY_SLOT = "sidebar.footer.action";
+		const WORKBENCH_ENTRY_SLOT = "sidebar.panellist";
 		let openHandler = null;
 		/**
 		* 设置入口按钮的点击处理。
@@ -24354,89 +24431,14 @@ button.wf-sidebar-entry:active {
 		* @returns 点击处理函数（永不抛错）。
 		*/
 		function createWorkbenchOpener(ctx) {
-			return () => {
-				const sidebarRight = ctx.get?.("sidebarRight");
-				if (typeof sidebarRight?.openTab !== "function") return;
-				try {
-					sidebarRight.openTab(WORKBENCH_TAB_KIND);
-					return;
-				} catch {}
-				try {
-					(ctx.get?.("layout"))?.selectPanel?.(null);
-				} catch {}
-				const open = () => {
-					try {
-						sidebarRight.openTab?.(WORKBENCH_TAB_KIND);
-					} catch {}
-				};
-				const mounted = sidebarRight.mounted;
-				if (typeof mounted?.getSnapshot !== "function" || typeof mounted.subscribe !== "function") {
-					setTimeout(open, 0);
-					return;
-				}
-				const getMountedSession = mounted.getSnapshot.bind(mounted);
-				const subscribeToMountedSession = mounted.subscribe.bind(mounted);
-				let finished = false;
-				let unsubscribe = () => {};
-				let watchdog;
-				const retry = () => {
-					if (finished || getMountedSession() == null) return;
-					finished = true;
-					unsubscribe();
-					if (watchdog !== void 0) clearTimeout(watchdog);
-					let scheduled = false;
-					const invoke = () => {
-						if (!scheduled) {
-							scheduled = true;
-							open();
-						}
-					};
-					if (typeof requestAnimationFrame === "function") {
-						requestAnimationFrame(() => requestAnimationFrame(invoke));
-						watchdog = setTimeout(invoke, 250);
-					} else setTimeout(invoke, 0);
-				};
-				unsubscribe = subscribeToMountedSession(retry);
-				if (finished) unsubscribe();
-				retry();
-				const expire = setTimeout(() => {
-					if (!finished) {
-						finished = true;
-						unsubscribe();
-					}
-				}, 5e3);
-				if (finished) clearTimeout(expire);
-			};
+			return () => (ctx.get?.("layout"))?.selectPanel?.(WORKBENCH_TAB_ID);
 		}
 		/**
 		* 侧边栏底部「工作流」入口按钮。
 		* 展开态 = 三横线图标 + 文案；折叠态 = 仅图标（与官方「设置」按钮同级视觉）。
 		*/
-		function WorkbenchEntryButton({ wide = true }) {
-			const label = useWorkbenchDict().workflows;
-			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-				type: "button",
-				className: wide ? "wf-sidebar-entry" : "wf-sidebar-entry wf-sidebar-entry--rail",
-				"data-wf-entry": "workflow",
-				"aria-label": label,
-				title: label,
-				onClick: () => {
-					openHandler?.();
-				},
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
-					viewBox: "0 0 24 24",
-					width: "18",
-					height: "18",
-					"aria-hidden": "true",
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", {
-						fill: "currentColor",
-						d: "M3 5h18v2H3zm0 6h18v2H3zm0 6h12v2H3z"
-					})
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: "wf-sidebar-entry__label",
-					children: label
-				})]
-			});
+		function WorkbenchEntryButton({ size = 16 }) {
+			return (0, react_jsx_runtime.jsx)("svg", { viewBox: "0 0 24 24", width: size, height: size, "aria-hidden": "true", children: (0, react_jsx_runtime.jsx)("path", { fill: "currentColor", d: "M3 5h18v2H3zm0 6h18v2H3zm0 6h12v2H3z" }) });
 		}
 		/**
 		* 把入口按钮注册进官方 `sidebar.footer.action` 插槽。
@@ -24447,7 +24449,7 @@ button.wf-sidebar-entry:active {
 			if (typeof slots.inject !== "function" || typeof slots.register !== "function") return () => {};
 			const dispose = slots.inject(WORKBENCH_ENTRY_SLOT, () => slots.register({
 				name: WORKBENCH_ENTRY_SLOT,
-				id: "visual-workflow",
+				id: WORKBENCH_TAB_ID,
 				order: 100,
 				label: () => getWorkbenchDict().workflows
 			}, WorkbenchEntryButton));
@@ -24524,13 +24526,12 @@ button.wf-sidebar-entry:active {
 			ctx.effect?.(() => () => setWorkbenchOpenHandler(null), "visual-workflow: entry handler");
 			const registerSlots = (scoped) => {
 				const slots = scoped.get?.("slots");
-				const tabs = scoped.get?.("sidebarRightTabs");
-				if (!slots || !tabs) return;
-				scoped.effect?.(() => registerWorkbenchTabType(tabs), "visual-workflow: workbench tab type");
-				scoped.effect?.(() => injectWorkbenchTabBody(slots), "visual-workflow: workbench tab body");
+				if (!slots) return;
+				scoped.effect?.(() => slots.inject("main", () => slots.register({ name: "main", key: WORKBENCH_TAB_ID }, WorkbenchTabBody)), "visual-workflow: main page");
 				scoped.effect?.(() => injectWorkbenchEntry(slots), "visual-workflow: sidebar entry");
+				scoped.effect?.(() => slots.inject("plugins.bundle.config", () => slots.register({ name: "plugins.bundle.config", key: "dsh-visual-workflow" }, MappingSettings)), "visual-workflow: mapping settings");
 			};
-			if (typeof ctx.inject === "function") ctx.inject(["slots", "sidebarRightTabs"], registerSlots);
+			if (typeof ctx.inject === "function") ctx.inject(["slots"], registerSlots);
 			else registerSlots(ctx);
 			ctx.effect?.(() => {
 				const holder = document.createElement("div");

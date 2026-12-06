@@ -29,7 +29,7 @@
 
     - id: visual-workflow
       name: dsh-visual-workflow
-      inject: [agents, sessions, subagents, agentTeams, tools, llm, webServer]
+      inject: [agents, sessions, sessionPersistence, subagents, agentTeams, tools, llm, webServer]
       config:
         # 数据根目录：工作流/服务/角色模板/运行历史/断点等 JSON 都落在此目录下
         # （默认 $DSH_HOME/visual-workflow，即 ~/.dsh/visual-workflow）。

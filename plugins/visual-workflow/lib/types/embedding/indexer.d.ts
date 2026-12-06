@@ -31,6 +31,8 @@ export interface SearchHit {
 }
 /** 检索返回条数上限：请求的 topK 超过该值只按上限返回（调用方据此上报截断）。 */
 export declare const SEARCH_TOP_K_MAX = 50;
+/** 上限检索重建时的单批嵌入文本数量。 */
+export declare const EMBEDDING_BATCH_SIZE = 64;
 /** 检索结果。 */
 export interface SearchResult {
     hits: SearchHit[];
