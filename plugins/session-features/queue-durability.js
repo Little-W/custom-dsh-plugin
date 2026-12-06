@@ -1,3 +1,5 @@
+import { restoreUnrecordedInputs } from './orphaned-input.js';
+
 // Pending input already has a durable native inbox projection. Keep that single
 // source of truth: a shadow queue can replay canceled or already claimed input.
 const guardedAgents = new WeakSet();
@@ -42,14 +44,30 @@ export function wrapDurableQueueCommand(controller, method, flushSession) {
 }
 
 export function installQueueDurability(ctx) {
-  ctx.on("agent/created", ({ agent }) => { preserveInboxOnDispose(agent); });
+  ctx.on("agent/created", ({ agent }) => {
+    preserveInboxOnDispose(agent);
+    setImmediate(() => {
+      try { restoreUnrecordedInputs(agent.session); }
+      catch (error) { ctx.logger.warn(`session message recovery failed for ${agent.id}: ${String(error)}`); }
+    });
+  });
   ctx.inject(["agents", "sessions"], child => {
     const agents = child.get("agents");
     const sessions = child.get("sessions");
-    for (const agent of agents.list()) preserveInboxOnDispose(agent);
+    for (const agent of agents.list()) {
+      preserveInboxOnDispose(agent);
+      try { restoreUnrecordedInputs(agent.session); }
+      catch (error) { child.logger.warn(`session message recovery failed for ${agent.id}: ${String(error)}`); }
+    }
     // Flush inserts, edits, removals AND claims. In particular a claimed message
     // must not reappear in the queue after the process crashes.
     child.on("session/event", (session, event) => {
+      if (event.type === "turn/end" && ["aborted", "interrupted", "error"].includes(event.data?.reason?.kind)) {
+        queueMicrotask(() => {
+          try { if (restoreUnrecordedInputs(session)) void sessions.flush(session).catch(error => child.logger.warn(`session message persistence failed for ${session.id}: ${String(error)}`)); }
+          catch (error) { child.logger.warn(`session message recovery failed for ${session.id}: ${String(error)}`); }
+        });
+      }
       if (event.type !== "agent/inbox/spliced") return;
       void sessions.flush(session).catch(error => {
         child.logger.warn(`session queue durability failed for ${session.id}: ${String(error)}`);

@@ -25,6 +25,60 @@ async function fixture(t) {
   } };
 }
 
+test('pausing during step preparation retains the claimed input as a visible message', { skip: !enabled, timeout: 15000 }, async t => {
+  const f = await fixture(t);
+  const { ctx } = await f.mount();
+  let preparing = false;
+  const dispose = ctx.on('agent/pre-step', async ({ signal }, next) => {
+    preparing = true;
+    await new Promise(resolve => {
+      if (signal.aborted) resolve();
+      else signal.addEventListener('abort', resolve, { once: true });
+    });
+    signal.throwIfAborted();
+    return next();
+  });
+  t.after(dispose);
+  const { agent } = await ctx.agents.create({ sessionId: 'pause-preparing', meta: { cwd: f.root }, agentOptions: { provider: 'queue-test', model: 'test' } });
+  const input = runtime.message('prepare a separate document');
+  agent.followup(input);
+  await runtime.until(() => preparing);
+  agent.cancel({ kind: 'user' });
+  await agent.whenIdle();
+  await runtime.until(() => agent.session.snapshotEvents().some(event => event.type === 'user/message' && event.data.id === input.id));
+  const restored = agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.id === input.id);
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].surfaceOp, 'append');
+  assert.deepEqual(restored[0].data.content, input.content);
+});
+
+test('opening an interrupted historical session restores its unrecorded input once', { skip: !enabled, timeout: 15000 }, async t => {
+  const f = await fixture(t);
+  const first = await f.mount(false);
+  let preparing = false;
+  first.ctx.on('agent/pre-step', async ({ signal }, next) => {
+    preparing = true;
+    await new Promise(resolve => { if (signal.aborted) resolve(); else signal.addEventListener('abort', resolve, { once: true }); });
+    signal.throwIfAborted();
+    return next();
+  });
+  const { agent } = await first.ctx.agents.create({ sessionId: 'previous-pause', meta: { cwd: f.root }, agentOptions: { provider: 'queue-test', model: 'test' } });
+  const input = runtime.message('recover the original input');
+  agent.followup(input);
+  await runtime.until(() => preparing);
+  agent.cancel({ kind: 'user' });
+  await agent.whenIdle();
+  assert.equal(agent.session.snapshotEvents().some(event => event.type === 'user/message' && event.data.id === input.id), false);
+  await first.ctx.sessions.flush(agent.session);
+  await first.ctx.fiber.dispose();
+  const second = await f.mount();
+  const resumed = await second.ctx.agents.resume({ resumeSessionId: 'previous-pause' });
+  await runtime.until(() => resumed.agent.session.snapshotEvents().some(event => event.type === 'user/message' && event.data.id === input.id));
+  const restored = resumed.agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.id === input.id);
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].surfaceOp, 'append');
+});
+
 test('native teardown reproduces the lost-queue bug without the plugin', { skip: !enabled }, async t => {
   const f = await fixture(t);
   const { ctx } = await f.mount(false);

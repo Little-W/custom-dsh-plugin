@@ -554,6 +554,26 @@ var resumeNoticeStyles = `
 .studio-resume-notice > pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0; padding:12px; border-radius:10px; background:var(--dsw-alias-bg-base, #f6f8fa); font:12px/20px ui-monospace,monospace; }
 `;
 
+// src/session-retry-status.tsx
+var emptyRetrySource = { subscribe: () => () => {}, getSnapshot: () => undefined };
+function registerSessionRetryStatus(slots) {
+  function RetryStatus(props) {
+    const running = props.useSession((state) => state.running === true);
+    const location = props.node.location;
+    const source = location?.kind === "step" ? location.step.data.source("assistant-step") : emptyRetrySource;
+    const assistant = (0, import_react5.useSyncExternalStore)(source.subscribe, source.getSnapshot, source.getSnapshot);
+    const retry = props.node.data.current;
+    if (!running || location?.kind !== "step" || location.step.status !== "open" || location.turn.status !== "open" || !retry || retry.retryState === "cancelled") return null;
+    if (retry.retryState === "started" && (assistant?.blocks?.length > 0 || assistant?.finalNode)) return null;
+    const count = typeof retry.retry === "number" ? `（第 ${retry.retry} 次）` : "";
+    return (0, import_jsx_runtime2.jsx)("div", { className: "studio-retry-status", role: "status", "data-studio-retry-status": "", children: `模型连接中断，正在重试${count}` });
+  }
+  return slots.register({ name: "conversation.chat.node", key: "model-retry", priority: -10, locale: "chat" }, RetryStatus);
+}
+var retryStatusStyles = `
+.studio-retry-status { width:fit-content; margin:8px 0; padding:8px 12px; border-radius:10px; background:var(--dsw-alias-interactive-bg-hover,#f3f5f8); color:var(--dsw-alias-label-secondary,#68778d); font-size:13px; line-height:20px; }
+`;
+
 // src/plugin-settings.tsx
 var import_jsx_runtime4 = require("react/jsx-runtime");
 var pluginSettingsStyles = `
@@ -841,7 +861,7 @@ function apply(ctx) {
   ctx.effect(() => {
     const style = document.createElement("style");
     style.dataset.plugin = "studio-session-features";
-    style.textContent = continuationStyles + resumeNoticeStyles + pluginSettingsStyles + messageActionStyles + unifiedThoughtStatusStyles;
+    style.textContent = continuationStyles + resumeNoticeStyles + retryStatusStyles + pluginSettingsStyles + messageActionStyles + unifiedThoughtStatusStyles;
     document.head.append(style);
     stopThoughtStatus = installUnifiedThoughtStatus(document);
     return () => {
@@ -849,6 +869,10 @@ function apply(ctx) {
       style.remove();
     };
   }, "session features: styles");
+  ctx.inject(["slots"], (child) => {
+    const slots = child.get("slots");
+    child.effect(() => slots.inject("conversation.chat.node", () => registerSessionRetryStatus(slots)), "session features: retry status");
+  });
   ctx.inject(["slots", "configForms"], (child) => {
     const slots = child.get("slots"), form = child.get("configForms").get(SESSION_FEATURES_ROW);
     child.effect(() => {
