@@ -20,12 +20,13 @@ function mount(config = {}) {
   return { provided, command, get definition() { return definition }, service: provided.studioPromptMode }
 }
 
-test('prompt mode parses only the two supported values', () => {
+test('prompt mode supports strict, natural, and document modes', () => {
   assert.equal(parseMode(' strict '), 'strict')
   assert.equal(parseMode('NATURAL'), 'natural')
   assert.equal(parseMode('other'), undefined)
   assert.equal(parseMode(undefined), undefined)
-  assert.deepEqual(MODES, ['strict', 'natural'])
+  assert.equal(parseMode(' DOCS '), 'docs')
+  assert.deepEqual(MODES, ['strict', 'natural', 'docs'])
   assert.equal(DEFAULT_MODE, 'natural')
   assert.equal(Config({}).defaultMode, 'natural')
 })
@@ -38,6 +39,8 @@ test('prompt mode projection commits a successful command and discards a failed 
   assert.deepEqual(committed, { mode: 'natural', pending: null, commandId: null })
   const failed = foldMode(running, { type: 'command/done', data: { commandId: 'c1', kind: 'error' } })
   assert.deepEqual(failed, initial)
+  const docs = foldMode(initial, { type: 'command/run', data: { name: 'prompt-mode', args: 'docs', commandId: 'c2' } })
+  assert.equal(foldMode(docs, { type: 'command/done', data: { commandId: 'c2', kind: 'success' } }).mode, 'docs')
   assert.equal(foldMode(initial, { type: 'command/run', data: { name: 'other', args: 'natural', commandId: 'c2' } }), initial)
 })
 
@@ -79,6 +82,8 @@ test('prompt mode component provides the service, projection, and command', asyn
   assert.equal(mounted.service.modeFor(session), 'natural')
   assert.equal(mounted.command.handler({ agent: { session }, rawInput: 'bad' }).kind, 'error')
   assert.equal(mounted.command.handler({ agent: { session }, rawInput: '' }).text, 'Current prompt mode: natural')
+  assert.equal(mounted.command.handler({ agent: { session }, rawInput: 'docs' }).text, 'Prompt mode set to docs.')
+  assert.equal(mounted.service.modeFor(session), 'docs')
 })
 
 test('natural prompt mode uses plain language and omits the strict contract and link policy', () => {
@@ -92,9 +97,12 @@ test('natural prompt mode uses plain language and omits the strict contract and 
   assert.match(text, /Use one main term for each idea/)
   assert.match(text, /Prefer established standard terms over paraphrases/)
   assert.match(text, /mark it as "to be confirmed"/)
+  assert.match(text, /## Clear, natural writing/)
+  assert.match(text, /formulaic contrasts/)
   assert.doesNotMatch(text, /## DSH execution contract|## Local file links|Only run_code|do not invent|bypass the current tool restrictions/)
   const strict = render(template, { tools, promptMode: 'strict' })
   assert.doesNotMatch(strict, /## Wording for clarity|Use one main term for each idea/)
+  assert.doesNotMatch(strict, /## Clear, natural writing/)
   const ptc = renderToolGuidance({ tools, ptc: true, promptMode: 'natural' })
   assert.match(ptc, /Code runs through run_code/)
   assert.doesNotMatch(ptc, /SDK|PTC executor/)
@@ -106,7 +114,7 @@ test('shipped client installs the mode selector beside the permission control', 
     createElement: (component, props, ...children) => ({ component, props, children }),
     Fragment: 'fragment',
     useMemo: fn => fn(),
-    useState: initial => [initial, () => {}],
+    useState: initial => [initial === false ? true : initial, () => {}],
     useEffect: () => {},
   }
   const source = await readFile(new URL('./client.js', import.meta.url), 'utf8')
@@ -137,6 +145,10 @@ test('shipped client installs the mode selector beside the permission control', 
   })
   assert.equal(tree.component, 'div')
   assert.equal(tree.children[0].props.className, 'codex-mode_trigger')
+  const options = tree.children[1].children[0]
+  assert.deepEqual(Array.from(options, option => option.children[0].children[0]), ['modes.strict', 'modes.natural', 'modes.docs'])
   await entry.options.inject('session-1').select('session-1', 'natural')
   assert.deepEqual(JSON.parse(JSON.stringify(executed[0])), ['session-1', '/prompt-mode natural', []])
+  await entry.options.inject('session-1').select('session-1', 'docs')
+  assert.deepEqual(JSON.parse(JSON.stringify(executed[1])), ['session-1', '/prompt-mode docs', []])
 })

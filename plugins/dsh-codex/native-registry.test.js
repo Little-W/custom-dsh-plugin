@@ -120,6 +120,10 @@ test('real DSH registry and native executor integration', {
     t.after(removeMode)
     const natural = await h.ctx.systemPrompt.assemble()
     assert.ok(!natural.sections.some(section => section.text === behavior.GLOBAL_AGENT_RULES))
+    mode = 'docs'
+    const docs = await h.ctx.systemPrompt.assemble()
+    assert.ok(!docs.sections.some(section => section.text === behavior.GLOBAL_AGENT_RULES))
+    assert.ok(docs.sections.some(section => section.text.includes('## Document work')))
     mode = 'strict'
     const strict = await h.ctx.systemPrompt.assemble()
     assert.ok(strict.sections.some(section => section.text === behavior.GLOBAL_AGENT_RULES))

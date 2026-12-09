@@ -1,9 +1,10 @@
 import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import z from '@deepseek-ai/schemastery'
 
-const MODES = ['strict', 'natural']
+const MODES = ['strict', 'natural', 'docs']
 
 const MAX_CACHE_BYTES = 16 * 1024 * 1024
 const MAX_TEMPLATE_CHARS = 256 * 1024
@@ -22,11 +23,12 @@ export function resolveRoute(context, assembly) {
   }
 }
 
-export function createTemplateCatalog({ templateSource = 'builtin', cachePath = path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'models_cache.json'), bundledPath = new URL('./prompts/openai-models.json', import.meta.url), genericPath = new URL('./prompts/generic.md', import.meta.url), naturalPath = new URL('./prompts/natural.md', import.meta.url), aliases = {} } = {}) {
+export function createTemplateCatalog({ templateSource = 'builtin', cachePath = path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'models_cache.json'), bundledPath = new URL('./prompts/openai-models.json', import.meta.url), genericPath = new URL('./prompts/generic.md', import.meta.url), naturalPath = new URL('./prompts/natural.md', import.meta.url), docsPath = new URL('./prompts/docs.md', import.meta.url), docsTemplateDir = fileURLToPath(new URL('./docs-mode/templates/', import.meta.url)), aliases = {} } = {}) {
   if (!['builtin', 'codex'].includes(templateSource)) throw new Error(`Unsupported template source: ${templateSource}`)
   let bundled
   let generic
   let natural
+  let docs
   let live = { key: '', models: new Map() }
   const valid = text => typeof text === 'string' && text.trim() && text.length <= MAX_TEMPLATE_CHARS
   async function snapshots() {
@@ -50,9 +52,14 @@ export function createTemplateCatalog({ templateSource = 'builtin', cachePath = 
   }
   return {
     async select(route, signal, promptMode = 'strict') {
-      const builtinPath = promptMode === 'natural' ? naturalPath : genericPath
       signal?.throwIfAborted()
       const model = normalizeModelId(Object.hasOwn(aliases, route.model) ? aliases[route.model] : route.model)
+      if (promptMode === 'docs') {
+        docs ??= readFile(docsPath, 'utf8')
+        const text = (await docs).replaceAll('{{docs_template_dir}}', docsTemplateDir)
+        signal?.throwIfAborted()
+        return { text, source: 'builtin-docs', model, codexTemplate: false, promptMode }
+      }
       if (templateSource === 'builtin') {
         if (promptMode === 'natural') natural ??= readFile(naturalPath, 'utf8')
         else generic ??= readFile(genericPath, 'utf8')

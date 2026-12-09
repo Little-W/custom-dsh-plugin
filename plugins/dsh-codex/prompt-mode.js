@@ -1,6 +1,6 @@
 import z from '@deepseek-ai/schemastery'
 
-export const MODES = ['strict', 'natural']
+export const MODES = ['strict', 'natural', 'docs']
 export const DEFAULT_MODE = 'natural'
 export const PROJECTION_KEY = 'codexPromptMode'
 
@@ -88,8 +88,8 @@ export function apply(ctx, config = {}) {
   ctx.commands.register({
     definitionId: '@agent-studio/plugin-dsh-codex/prompt-mode',
     name: 'prompt-mode',
-    description: 'Switch between natural and strict prompt styles',
-    input: { hint: '[natural|strict]' },
+    description: 'Switch between strict, natural, and document prompt styles',
+    input: { hint: '[strict|natural|docs]' },
     handler: ({ agent, rawInput }) => {
       const requested = parseMode(rawInput)
       if (requested === undefined) {

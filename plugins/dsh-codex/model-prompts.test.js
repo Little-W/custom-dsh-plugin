@@ -38,6 +38,22 @@ test('default catalog uses the shared template without reading model cache or sn
   assert.throws(() => createTemplateCatalog({ templateSource: 'unrecognized' }), /Unsupported template source/)
 })
 
+test('document mode uses its template and installed reference path for every model', async t => {
+  const files = await fixture(t)
+  const docsPath = path.join(files.directory, 'docs.md')
+  await writeFile(docsPath, 'Document guidance: {{docs_template_dir}}\n\n${DSH_TOOL_GUIDANCE}')
+  const catalog = createTemplateCatalog({ ...files, templateSource: 'codex', docsPath, docsTemplateDir: '/reference/templates' })
+  for (const route of [{ provider: 'openai', model: 'gpt-one' }, { provider: 'other', model: 'model' }]) {
+    const selected = await catalog.select(route, undefined, 'docs')
+    assert.equal(selected.source, 'builtin-docs')
+    assert.match(selected.text, /Document guidance: \/reference\/templates/)
+    const rendered = render(selected.text, { promptMode: 'docs', tools: [{ name: 'read' }] })
+    assert.match(rendered, /## Tools in this session/)
+    assert.match(rendered, /## Clear, natural writing/)
+    assert.doesNotMatch(rendered, /## DSH execution contract|## Local file links/)
+  }
+})
+
 test('explicit Codex templates prefer exact live metadata and do not substitute another model', async t => {
   const files = await fixture(t)
   await writeFile(files.cachePath, JSON.stringify({ models: [{ slug: 'gpt-one', model_messages: { instructions_template: 'LIVE ONE' } }, { slug: 'chatgpt-new', model_messages: { instructions_template: 'LIVE NEW' } }] }))

@@ -41,7 +41,7 @@ export function apply(ctx) {
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembled = await next()
     const modeService = ctx.get?.('studioPromptMode', false)
-    if (modeService?.modeFor(context.agent?.session) === 'natural') {
+    if (['natural', 'docs'].includes(modeService?.modeFor(context.agent?.session))) {
       const sections = assembled.sections.filter(section => section.name !== SECTION_NAME)
       return sections.length === assembled.sections.length ? assembled : { ...assembled, sections }
     }

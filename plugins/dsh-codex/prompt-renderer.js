@@ -46,7 +46,7 @@ export function renderToolDefinitions({ tools = [], ptc = false } = {}) {
 export function renderToolGuidance({ tools = [], ptc = false, includeDefinitions = false, promptMode = 'strict' } = {}) {
   const admitted = admittedTools(tools)
   const byName = new Map(admitted.map(tool => [tool.name, tool]))
-  const natural = promptMode === 'natural'
+  const natural = promptMode === 'natural' || promptMode === 'docs'
   const lines = natural ? [
     '## Tools in this session',
     'Use these tools when they help. The active role, plan limits, permissions, cancellation, and goals still apply.',
@@ -95,7 +95,10 @@ const FILE_LINK_POLICY = `## Local file links
 When linking a local file, use its confirmed absolute filesystem path. An optional DSH single-line fragment uses this format: [file.ext](/absolute/path/file.ext#L24). Do not invent a path or line number, use a line range, or substitute an editor URI.`
 
 const NATURAL_WRITING_GUIDANCE = `## Wording for clarity
-Use one main term for each idea. Give the full name and, when helpful, the abbreviation on first use, then keep the same wording. Prefer established standard terms over paraphrases, and use common words and full forms; explain a technical term briefly when it first appears. When editing text, keep data, formulas, results, and source details unchanged. Adjust wording to its context, and keep headings, table labels, figure captions, and references consistent. When evidence is insufficient, keep the original wording and mark it as "to be confirmed".`
+Use one main term for each idea. Give the full name and, when helpful, the abbreviation on first use, then keep the same wording. Prefer established standard terms over paraphrases, and use common words and full forms; explain a technical term briefly when it first appears. When editing text, keep data, formulas, results, and source details unchanged. Adjust wording to its context, and keep headings, table labels, figure captions, and references consistent. When evidence is insufficient, keep the original wording and mark it as "to be confirmed".
+
+## Clear, natural writing
+State the specific point directly. Replace empty transitions, repetitive conclusions, inflated claims, formulaic contrasts, and vague abstract expressions with the actual action, subject, and result when appropriate. Avoid unnecessary praise, invented abbreviations, forced parallel sentences, excessive quotation marks, and needless dashes. Use a tone suited to the audience: formal documents should remain formal and precise; conversation may be warmer. For targeted editing, preserve unaffected passages and the author's intended meaning. Do not add invented measurements, examples, or claims while making prose more concrete.`
 
 // Imported model templates are style inputs, not a second execution policy.
 // Explicit Codex imports admit only known style sections. Unknown headings and
@@ -167,7 +170,7 @@ export function render(template, options = {}) {
   })
   for (const key of ['model', 'provider']) if (typeof options[key] === 'string') text = text.replaceAll(`{{${key}}}`, options[key])
   if (!inserted) text = [text, guidance].filter(Boolean).join('\n\n')
-  return options.promptMode === 'natural' ? `${text.trim()}\n\n${NATURAL_WRITING_GUIDANCE}` : `${text.trim()}\n\n${FILE_LINK_POLICY}`
+  return ['natural', 'docs'].includes(options.promptMode) ? `${text.trim()}\n\n${NATURAL_WRITING_GUIDANCE}` : `${text.trim()}\n\n${FILE_LINK_POLICY}`
 }
 
 export function compose(original, rendered, mode = 'append') {
