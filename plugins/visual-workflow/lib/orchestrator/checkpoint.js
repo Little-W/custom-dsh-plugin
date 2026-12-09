@@ -4,10 +4,13 @@
 import { parentPromptVariantOf } from './directive.js';
 import { roleIdentityOf } from './role-identity.js';
 
-export function conversationCheckpoint(sessionId, events, status = 'inactive') {
-    const members = new Map(), tasks = new Map(), messages = new Map();
-    const inbox = { 'next-turn': [], 'next-step': [] };
-    let todos = [], lastTask = '', lastOutput = '';
+export function conversationCheckpoint(sessionId, events, status = 'inactive', previous) {
+    const seed = previous ? structuredClone(previous) : undefined;
+    const members = new Map((seed?.team?.members ?? []).map(member => [member.id, member]));
+    const tasks = new Map((seed?.team?.tasks ?? []).map(task => [task.id, task]));
+    const messages = new Map((seed?.team?.messages ?? []).map(message => [message.id, message]));
+    const inbox = seed?.inbox ?? { 'next-turn': [], 'next-step': [] };
+    let todos = seed?.todos ?? [], lastTask = seed?.lastTask ?? '', lastOutput = seed?.lastOutput ?? '';
     for (const event of events) {
         const data = event.data ?? {};
         if (event.type === 'todo/write' && Array.isArray(data.todos)) todos = data.todos;
@@ -24,7 +27,7 @@ export function conversationCheckpoint(sessionId, events, status = 'inactive') {
         if (event.type === 'user/message' && text && (data.message?.source ?? data.source)?.kind !== 'runtime-context') lastTask = text;
         if (event.type === 'assistant/message' && text) lastOutput = text;
     }
-    return structuredClone({ sessionId, status, eventSeq: events.at(-1)?.seq ?? -1, todos,
+    return structuredClone({ sessionId, status, eventSeq: events.at(-1)?.seq ?? seed?.eventSeq ?? -1, todos,
         lastTask, lastOutput, inbox,
         team: { members: [...members.values()], tasks: [...tasks.values()], messages: [...messages.values()] },
     });

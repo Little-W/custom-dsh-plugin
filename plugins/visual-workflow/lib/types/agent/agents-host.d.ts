@@ -4,7 +4,12 @@ import type { FlowStore } from '../storage/flow-store.js';
 import type { AgentsServiceLike, SubagentsServiceLike } from './runner.js';
 export declare class CordisAgentHost implements AgentHost {
     private readonly ctx;
+    private checkpointCache;
+    private checkpointCacheBytes;
+    private checkpointCacheDisposed;
+    private rememberCheckpoint;
     constructor(ctx: Context);
+    dispose(): void;
     /** 解析 agents 服务（缺省/不可用时返回 null，调用方给明确错误）。 */
     private agentsService;
     available(): boolean;

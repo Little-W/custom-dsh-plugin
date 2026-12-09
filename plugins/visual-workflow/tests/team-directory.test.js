@@ -8,6 +8,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 
+test('uses recorded model selections for inactive team members', async () => {
+  const persistence = {
+    async list() { return [{ header: { id: 'root' } }, { header: { id: 'child' } }]; },
+    async open(id) { return { async read() { return { events: id === 'root'
+      ? [{ type: 'team/member', data: { member: { id: 'child', name: '工程师' } } }, { type: 'request/header', data: { header: { config: { provider: 'root-provider', model: 'root-model' } } } }]
+      : [{ type: 'request/header', data: { header: { config: { provider: 'old', model: 'old' } } } }, { type: 'model/selection', data: { provider: 'provider', model: 'selected', reasoningEffort: 'high' } }] }; }, async close() {} }; },
+  };
+  const result = await readTeamDirectory({ get: name => name === 'sessionPersistence' ? persistence : undefined });
+  assert.deepEqual(result.teams[0].model, { provider: 'root-provider', model: 'root-model' });
+  assert.deepEqual(result.teams[0].members[0].model, { provider: 'provider', model: 'selected', reasoningEffort: 'high' });
+});
+
 test('discovers compressed team histories and refreshes the persistent cache when revisions change', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'wf-team-cache-'));
   try {

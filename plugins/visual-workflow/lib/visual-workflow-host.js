@@ -932,6 +932,7 @@ export class VisualWorkflowHost extends Service {
         this.scheduler.dispose();
         this.orchestrator.dispose();
         this.runner.dispose();
+        this.agents.dispose();
         // 回收所有已安装的子代理作用域装配（角色提示词/工具可见性/模型选择/软截停）
         for (const dispose of this.childScopeDisposers.values()) {
             try {

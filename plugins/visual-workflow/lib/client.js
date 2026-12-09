@@ -10400,7 +10400,7 @@ window.__ModuleLoader__.load({
 				copy.lockedCompletedNodeHint
 			]);
 			const beginNodeDrag = (0, react.useCallback)((event, nodeId) => {
-				if (readOnly) return;
+				if (readOnly && !props.allowNodeDrag) return;
 				if (event.button !== void 0 && event.button !== 0) return;
 				const target = event.target;
 				if (target.closest?.(".wf-graph__handle")) return;
@@ -10418,7 +10418,7 @@ window.__ModuleLoader__.load({
 					originX: node.position.x,
 					originY: node.position.y
 				});
-			}, []);
+			}, [readOnly, props.allowNodeDrag]);
 			(0, react.useEffect)(() => {
 				if (!draggingNode) return void 0;
 				let frame = 0, pending = null;
@@ -13264,11 +13264,11 @@ window.__ModuleLoader__.load({
 		};
 		/** 四 Tag（与左栏一致；底栏以图标展示）。 */
 		const TAB_DEFS = [
+			{ key: "team", icon: "♙" },
 			{
 				key: "workflow",
 				icon: "▦"
 			},
-			{ key: "team", icon: "♙" },
 			{
 				key: "role",
 				icon: "◆"
@@ -17167,9 +17167,22 @@ window.__ModuleLoader__.load({
 			const save=async()=>{ const entry=models.find(item=>`${item.provider}\n${item.model}`===key);if(!entry)return;setBusy(true);try{await remoteCall('team-map-settings-save',{provider:entry.provider,model:entry.model});setMessage('模型设置已保存')}catch(e){setMessage(String(e.message??e))}finally{setBusy(false)}};
 			return h('div',{className:'wf-mapping-settings'},h('label',null,'团队流程生成模型',h('select',{value:key,onChange:e=>setKey(e.target.value)},h('option',{value:''},'选择模型'),models.map(item=>h('option',{key:`${item.provider}/${item.model}`,value:`${item.provider}\n${item.model}`},`${item.provider} / ${item.modelName||item.model}`)))),h('button',{disabled:busy||!key,onClick:save},'保存模型设置'),message&&h('p',{role:'status'},message));
 		}
+		function teamFamilyFlow(team) {
+			const members = team.members ?? [], rows = Math.max(1, Math.min(8, members.length));
+			const nodes = [{ id: 'family-root', kind: 'parent', position: { x: 80, y: 80 + (rows - 1) * 78 }, data: { label: '父智能体', model: team.model?.model ?? '', teamSessionId: team.id } }];
+			const lines = [];
+			members.forEach((member, index) => {
+				const id = `family-member-${index}`;
+				nodes.push({ id, kind: 'agent', position: { x: 430 + Math.floor(index / 8) * 300, y: 80 + index % 8 * 156 }, data: { label: member.name || member.id, description: member.description || '', model: member.model?.model ?? '', teamSessionId: member.id } });
+				lines.push({ id: `family-edge-${index}`, source: 'family-root', target: id, sourceHandle: 'flow-out', targetHandle: 'flow-in' });
+			});
+			return { id: `family:${team.id}`, name: team.title, nodes, lines };
+		}
 		function TeamFlowPreview({ flow, copy, onNodeSelect }) {
 			const canvas = react.useMemo(() => flowToCanvas(flow), [flow]);
-			return (0, react_jsx_runtime.jsx)("div", { className: "wf-team-flow-canvas", onClickCapture: event => { const node = event.target.closest?.('[data-wf-node-id]'); if (node && event.currentTarget.contains(node)) onNodeSelect?.(node.getAttribute('data-wf-node-id')); }, children: (0, react_jsx_runtime.jsx)(GraphCanvas, { documentKey: `team:${flow.id}`, nodes: canvas.nodes, edges: canvas.edges, copy, mode: "mode1", runStatusByNode: {}, highlightedNodeIds: [], readOnly: true, onInit: () => {}, onNodeSelect: () => {}, onEdgeSelect: () => {}, onPaneClick: () => {}, fitLabel: copy.fitView, zoomInLabel: copy.zoomIn, zoomOutLabel: copy.zoomOut, emptyHint: copy.emptyHint, workflowCaption: flow.name ?? "" }) });
+			const [nodes, setNodes] = react.useState(canvas.nodes);
+			react.useEffect(() => { setNodes(canvas.nodes); }, [canvas]);
+			return (0, react_jsx_runtime.jsx)("div", { className: "wf-team-flow-canvas", onClickCapture: event => { const node = event.target.closest?.('[data-wf-node-id]'); if (node && event.currentTarget.contains(node)) onNodeSelect?.(node.getAttribute('data-wf-node-id')); }, children: (0, react_jsx_runtime.jsx)(GraphCanvas, { documentKey: `team:${flow.id}`, nodes, edges: canvas.edges, copy, mode: "mode1", runStatusByNode: {}, highlightedNodeIds: [], readOnly: true, allowNodeDrag: true, onInit: () => {}, onNodeMove: (id, position) => setNodes(previous => previous.map(node => node.id === id ? { ...node, position } : node)), onNodeSelect: () => {}, onEdgeSelect: () => {}, onPaneClick: () => {}, fitLabel: copy.fitView, zoomInLabel: copy.zoomIn, zoomOutLabel: copy.zoomOut, emptyHint: copy.emptyHint, workflowCaption: flow.name ?? "" }) });
 		}
 		function TeamSessionList({ data, error, selected, onSelect, query }) {
 			const h = react.default.createElement, needle = String(query ?? '').trim().toLowerCase();
@@ -17180,13 +17193,15 @@ window.__ModuleLoader__.load({
 			const h=react.default.createElement;
 			const [memberId,setMemberId]=react.useState(''),[modelKey,setModelKey]=react.useState(''),[effort,setEffort]=react.useState(''),[busy,setBusy]=react.useState(false),[message,setMessage]=react.useState(''),[mode,setMode]=react.useState('family'),[settingsOpen,setSettingsOpen]=react.useState(false);
 			react.useEffect(()=>{setMemberId('');setMessage('')},[selected]);
-			const team=data?.teams?.find(item=>item.id===selected), active=team&&(memberId===team.id?{id:team.id,name:'父智能体',model:team.model}:team.members.find(item=>item.id===memberId)), flow=team&&workflows.find(item=>item.sessionId===team.id), model=models.find(item=>`${item.provider}\n${item.model}`===modelKey);
+			const team=data?.teams?.find(item=>item.id===selected), active=team&&(memberId===team.id?{id:team.id,name:'父智能体',model:team.model}:team.members.find(item=>item.id===memberId)), flow=team&&workflows.find(item=>item.sessionId===team.id), model=models.find(item=>`${item.provider}\n${item.model}`===modelKey) ?? (active?.model && `${active.model.provider}\n${active.model.model}`===modelKey ? active.model : undefined);
+			const family=react.useMemo(()=>team?teamFamilyFlow(team):null,[team]);
+			const selectNode=(graph,id)=>{const node=graph.nodes?.find(item=>item.id===id), sid=node?.data?.teamSessionId;const member=sid===team.id?{id:team.id,model:team.model}:team.members.find(item=>item.id===sid);if(member)choose(member)};
 			const choose=member=>{setMemberId(member.id);setMessage('');setModelKey(member.model?.provider&&member.model?.model?`${member.model.provider}\n${member.model.model}`:'');setEffort(member.model?.reasoningEffort??'')};
 			const save=async()=>{if(!active||!model||busy)return;setBusy(true);setMessage('');try{const service=nativeRemote?.session;if(!service?.selectModel)throw Error('会话模型设置服务不可用');const result=await service.selectModel({sessionId:active.id,provider:model.provider,model:model.model,...(effort?{reasoningEffort:effort}:{})});if(!result?.ok)throw Error(result?.error?.message??'模型设置失败');setMessage('模型设置已保存');refresh()}catch(e){setMessage(String(e.message??e))}finally{setBusy(false)}};
 			const generate=async()=>{if(!team||busy)return;setBusy(true);setMessage('');try{await remote.call('team-map-generate',{sessionId:team.id},{timeoutMs:120000});await onGenerated();setMode('flow');setMessage('工作流已生成')}catch(e){setMessage(String(e.message??e))}finally{setBusy(false)}};
 			const modes=h('div',{className:'wf-team-modes',role:'tablist','aria-label':'团队视图'},h('button',{type:'button',role:'tab','aria-selected':mode==='family',onClick:()=>setMode('family')},'谱系图'),h('button',{type:'button',role:'tab','aria-selected':mode==='flow',onClick:()=>setMode('flow')},'流程图'));
 			const controls=h(react.default.Fragment,null,mode==='flow'&&h('button',{className:'wf-btn',disabled:!team||busy,onClick:generate},busy?'正在生成…':'映射当前团队关系到流程图'),mode==='flow'&&flow&&h('button',{className:'wf-btn',onClick:()=>onOpenWorkflow(flow.id)},'打开工作流实例'),h('button',{className:'wf-btn',onClick:()=>setSettingsOpen(!settingsOpen)},'生成模型设置'),h('button',{className:'wf-btn',onClick:refresh},'刷新'));
-			return h('div',{className:'wf-team-page'},h(Toolbar,{copy,panelsCollapsed,onTogglePanels,teamControls:controls}),settingsOpen&&h(MappingSettings,{}),h('div',{className:'wf-team-body'},h('main',{className:'wf-team-graph'},modes,team?h(react.default.Fragment,null,h('div',{className:'wf-team-title'},h('h2',null,team.title)),mode==='family'?h('div',{className:'wf-team-tree'},h('button',{className:'wf-team-node wf-team-lead',onClick:()=>choose({id:team.id,model:team.model})},h('strong',null,'父智能体'),h('small',null,team.id)),h('div',{className:'wf-team-branches'},team.members.map(member=>h('button',{className:'wf-team-node',key:member.id,onClick:()=>choose(member)},h('strong',null,member.name),h('small',null,member.description||member.id),h('small',null,member.phase))))):flow?h(TeamFlowPreview,{flow,copy:graphCopy,onNodeSelect:id=>{const node=flow.nodes?.find(item=>item.id===id);const member=node?.data?.teamSessionId===team.id?{id:team.id,model:team.model}:team.members.find(item=>item.id===node?.data?.teamSessionId);if(member)choose(member)}}):h('p',{className:'wf-team-empty'},'此会话没有流程'),message&&h('p',{role:'status'},message)):h('p',null,'选择团队会话查看成员关系')),active&&h('aside',{className:'wf-team-inspector'},h('h3',null,active.name),h('p',null,active.id),h('label',null,'模型',h('select',{value:modelKey,onChange:e=>{setModelKey(e.target.value);setEffort('')}},h('option',{value:''},'选择模型'),models.map(item=>h('option',{key:`${item.provider}/${item.model}`,value:`${item.provider}\n${item.model}`},`${item.provider} / ${item.modelName||item.model}`)))),h('label',null,'思考强度',h('select',{value:effort,onChange:e=>setEffort(e.target.value)},h('option',{value:''},'默认'),(model?.efforts??[]).map(item=>h('option',{key:item.id,value:item.id},item.name)))),h('button',{disabled:busy||!model,onClick:save},busy?'正在保存…':'保存模型设置'))));
+			return h('div',{className:'wf-team-page'},h(Toolbar,{copy,panelsCollapsed,onTogglePanels,teamControls:controls}),settingsOpen&&h(MappingSettings,{}),h('div',{className:'wf-team-body'},h('main',{className:'wf-team-graph'},modes,team?h(react.default.Fragment,null,h('div',{className:'wf-team-title'},h('h2',null,team.title)),mode==='family'?h(TeamFlowPreview,{key:family.id,flow:family,copy:graphCopy,onNodeSelect:id=>selectNode(family,id)}):flow?h(TeamFlowPreview,{key:`flow:${flow.id}`,flow,copy:graphCopy,onNodeSelect:id=>selectNode(flow,id)}):h('p',{className:'wf-team-empty'},'此会话没有流程'),message&&h('p',{role:'status'},message)):h('p',null,'选择团队会话查看成员关系')),active&&h('aside',{className:'wf-team-inspector'},h('h3',null,active.name),h('p',null,active.id),h('label',null,'模型',h('select',{value:modelKey,onChange:e=>{setModelKey(e.target.value);setEffort('')}},h('option',{value:''},'选择模型'),modelKey&&!models.some(item=>`${item.provider}\n${item.model}`===modelKey)&&h('option',{value:modelKey},modelKey.replace('\n',' / ')),models.map(item=>h('option',{key:`${item.provider}/${item.model}`,value:`${item.provider}\n${item.model}`},`${item.provider} / ${item.modelName||item.model}`)))),h('label',null,'思考强度',h('select',{value:effort,onChange:e=>setEffort(e.target.value)},h('option',{value:''},'默认'),effort&&!(model?.efforts??[]).some(item=>item.id===effort)&&h('option',{value:effort},effort),(model?.efforts??[]).map(item=>h('option',{key:item.id,value:item.id},item.name)))),h('button',{disabled:busy||!model,onClick:save},busy?'正在保存…':'保存模型设置'))));
 		}
 		// src/client/studio/StudioLayout.tsx
 		/** 工作台渲染层（JSX 组合 + 自动布局接线与弹层装配；数据/回调全部来自 props）。 */

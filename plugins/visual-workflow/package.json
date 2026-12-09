@@ -1,6 +1,6 @@
 {
   "name": "dsh-visual-workflow",
-  "version": "0.10.39",
+  "version": "0.10.41",
   "type": "module",
   "description": "用流程图设计和运行智能体任务，查看进度并在需要时暂停或继续。",
   "license": "MIT",

@@ -45,8 +45,34 @@ function scanLatestSessionEvent(session, predicate) {
 }
 export class CordisAgentHost {
     ctx;
+    checkpointCache = new Map();
+    checkpointCacheBytes = 0;
+    checkpointCacheDisposed = false;
     constructor(ctx) {
         this.ctx = ctx;
+    }
+    rememberCheckpoint(id, record) {
+        if (this.checkpointCacheDisposed) return;
+        const old = this.checkpointCache.get(id);
+        if (old) this.checkpointCacheBytes -= old.bytes;
+        this.checkpointCache.delete(id);
+        let bytes;
+        try { bytes = Buffer.byteLength(JSON.stringify(record.view), 'utf8'); }
+        catch { return; }
+        if (bytes > 2 * 1024 * 1024) return;
+        const cached = { ...record, view: structuredClone(record.view), bytes };
+        this.checkpointCache.set(id, cached);
+        this.checkpointCacheBytes += bytes;
+        while (this.checkpointCache.size > 128 || this.checkpointCacheBytes > 8 * 1024 * 1024) {
+            const first = this.checkpointCache.keys().next().value;
+            this.checkpointCacheBytes -= this.checkpointCache.get(first).bytes;
+            this.checkpointCache.delete(first);
+        }
+    }
+    dispose() {
+        this.checkpointCacheDisposed = true;
+        this.checkpointCache.clear();
+        this.checkpointCacheBytes = 0;
     }
     /** 解析 agents 服务（缺省/不可用时返回 null，调用方给明确错误）。 */
     agentsService() {
@@ -123,12 +149,38 @@ export class CordisAgentHost {
             const sessions = this.ctx.get('sessions');
             if (typeof sessions?.flush === 'function' && await sessions.flush(agent.session) === false)
                 throw new Error(`会话 ${sessionId} 的持久化服务尚未就绪`);
-            return conversationCheckpoint(sessionId, agent.session.snapshotEvents().slice(agent.session.inheritedEventCount ?? 0), agent.status);
+            const session = agent.session;
+            const inherited = session.inheritedEventCount ?? 0;
+            const previous = this.checkpointCache.get(sessionId);
+            const reuse = previous?.source === 'live' && previous.session.deref() === session
+                && Number.isSafeInteger(session.seq) && previous.seq <= session.seq
+                && previous.view.eventSeq >= inherited - 1;
+            const start = reuse ? previous.view.eventSeq + 1 : inherited;
+            const view = conversationCheckpoint(sessionId, session.snapshotEvents(start), agent.status, reuse ? previous.view : undefined);
+            if (Number.isSafeInteger(session.seq))
+                this.rememberCheckpoint(sessionId, { source: 'live', session: new WeakRef(session), seq: session.seq, view });
+            return view;
         }
         const query = this.ctx.get('sessionQuery');
         if (typeof query?.observeSession !== 'function') return null;
+        const persistence = this.ctx.get('sessionPersistence');
+        const identity = persistence?.identity;
+        const previous = this.checkpointCache.get(sessionId);
+        if (previous?.source === 'stored' && identity !== undefined && previous.persistenceIdentity === identity && typeof persistence?.stat === 'function') {
+            const snapshot = await persistence.stat(sessionId);
+            if (this.agentsService()?.get(sessionId)?.session) return this.captureSessionState(sessionId);
+            if (this.ctx.get('sessionPersistence')?.identity === identity && snapshot?.revision === previous.revision) {
+                this.rememberCheckpoint(sessionId, previous);
+                return structuredClone(previous.view);
+            }
+        }
         const observation = await query.observeSession(sessionId);
-        try { return conversationCheckpoint(sessionId, observation.events.slice(observation.inheritedEventCount ?? 0)); }
+        try {
+            const view = conversationCheckpoint(sessionId, observation.events.slice(observation.inheritedEventCount ?? 0));
+            if (observation.source === 'prepared' && observation.revision !== undefined && identity !== undefined)
+                this.rememberCheckpoint(sessionId, { source: 'stored', persistenceIdentity: identity, revision: observation.revision, view });
+            return view;
+        }
         finally { observation[Symbol.dispose]?.(); }
     }
     async interruptRoot(sessionId) {

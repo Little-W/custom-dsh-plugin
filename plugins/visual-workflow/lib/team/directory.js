@@ -26,7 +26,7 @@ async function mayContainTeam(row, active) {
     let tail = '';
     for await (const chunk of createReadStream(path, { encoding: 'utf8', highWaterMark: 256 * 1024 })) {
       const text = tail + chunk;
-      if (text.includes('team/member')) return true;
+      if (text.includes('team/member') || text.includes('model/selection') || text.includes('request/header')) return true;
       tail = text.slice(-32);
     }
     return false;
@@ -35,15 +35,22 @@ async function mayContainTeam(row, active) {
 
 function parseEvents(events, sessionId) {
   const members = new Map(), tasks = new Map();
-  let title = '', rootModel = null;
+  let title = '', pendingModel = null, lastModel = null;
   for (const event of events) {
     if (event.type === 'session/title' && typeof event.data?.title === 'string') title = event.data.title;
-    if (event.type === 'model/selection' && event.data?.provider && event.data?.model) rootModel = event.data;
+    if (event.type === 'model/selection' && event.data?.provider && event.data?.model) pendingModel = event.data;
+    if (event.type === 'request/header') {
+      const header = event.data?.header, config = header?.config;
+      if (config?.provider && config?.model) {
+        lastModel = { provider: config.provider, model: config.model, ...(config.reasoningEffort && header.adapterDefaults?.reasoningEffort !== true ? { reasoningEffort: config.reasoningEffort } : {}) };
+        if (pendingModel && pendingModel.provider === lastModel.provider && pendingModel.model === lastModel.model && pendingModel.reasoningEffort === lastModel.reasoningEffort) pendingModel = null;
+      }
+    }
     if (event.type === 'team/member' && event.data?.member?.id) members.set(String(event.data.member.id), event.data.member);
     if (event.type === 'team/task' && event.data?.task?.id) tasks.set(String(event.data.task.id), event.data.task);
   }
   const children = [...members.values()].filter(member => String(member.id) !== sessionId && member.name !== 'lead');
-  return { title, rootModel, members: children.map(member => ({ id: String(member.id), name: String(member.name || member.id), description: String(member.description || ''), phase: member.phase || 'active' })), tasks: [...tasks.values()].filter(task => task.status !== 'deleted').slice(-100).map(task => ({ id: String(task.id), ownerId: String(task.ownerId ?? ''), title: String(task.title ?? task.subject ?? '').slice(0, 500), description: String(task.description ?? '').slice(0, 3000), status: String(task.status ?? '') })) };
+  return { title, rootModel: pendingModel ?? lastModel, members: children.map(member => ({ id: String(member.id), name: String(member.name || member.id), description: String(member.description || ''), phase: member.phase || 'active' })), tasks: [...tasks.values()].filter(task => task.status !== 'deleted').slice(-100).map(task => ({ id: String(task.id), ownerId: String(task.ownerId ?? ''), title: String(task.title ?? task.subject ?? '').slice(0, 500), description: String(task.description ?? '').slice(0, 3000), status: String(task.status ?? '') })) };
 }
 
 function frameLength(buffer) {
@@ -82,9 +89,9 @@ async function parseCompressed(row, sessionId) {
       buffer = buffer.subarray(length);
       const lines = text.split('\n'); pending = lines.pop();
       for (const line of lines) {
-        if (!/"(?:team\/member|team\/task|session\/title|model\/selection)"/.test(line)) continue;
+        if (!/"(?:team\/member|team\/task|session\/title|model\/selection|request\/header)"/.test(line)) continue;
         const event = JSON.parse(line);
-        if (['team/member', 'team/task', 'session/title', 'model/selection'].includes(event.type)) events.push(event);
+        if (['team/member', 'team/task', 'session/title', 'model/selection', 'request/header'].includes(event.type)) events.push(event);
       }
     }
   }
@@ -96,7 +103,7 @@ export async function readTeamDirectory(ctx, selectedSessionId, options = {}) {
   if (!persistence?.list || !persistence?.open) throw new Error('会话存储服务不可用');
   const agents = service(ctx, 'agents'), sessions = service(ctx, 'sessions');
   const roots = (await persistence.list()).filter(item => item?.header?.id && (!selectedSessionId || item.header.id === selectedSessionId));
-  const db = await openCache(options.cacheDir), teams = [], errors = [];
+  const db = await openCache(options.cacheDir), teams = [], errors = [], recordedModels = new Map();
   let cursor = 0;
   try {
     await Promise.all(Array.from({ length: Math.min(2, roots.length) }, async () => {
@@ -106,7 +113,7 @@ export async function readTeamDirectory(ctx, selectedSessionId, options = {}) {
         try {
           let active = false;
           try { active = Boolean(sessions?.get?.(sessionId)); } catch { active = true; }
-          const revision = typeof row.revision === 'string' && row.revision ? row.revision : undefined;
+          const revision = typeof row.revision === 'string' && row.revision ? `v2:${row.revision}` : undefined;
           let parsed;
           if (db && revision && !active) {
             try {
@@ -128,6 +135,7 @@ export async function readTeamDirectory(ctx, selectedSessionId, options = {}) {
               try { db.prepare('INSERT INTO sessions (id, revision, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, data=excluded.data').run(sessionId, revision, JSON.stringify(parsed)); } catch {}
             }
           }
+          if (parsed.rootModel) recordedModels.set(sessionId, parsed.rootModel);
           if (!parsed.members.length) continue;
           const modelOf = id => { try { return agents?.get?.(id)?.model?.current?.() ?? null; } catch { return null; } };
           teams.push({ id: sessionId, title: parsed.title || sessionId, cwd: row.header.cwd || '', createdAt: row.header.createdAt || 0, model: modelOf(sessionId) ?? parsed.rootModel, ...(selectedSessionId ? { tasks: parsed.tasks } : {}), members: parsed.members.map(member => ({ ...member, model: modelOf(member.id) })) });
@@ -137,6 +145,10 @@ export async function readTeamDirectory(ctx, selectedSessionId, options = {}) {
       }
     }));
   } finally { db?.close(); }
+  for (const team of teams) {
+    team.model ??= recordedModels.get(team.id) ?? null;
+    for (const member of team.members) member.model ??= recordedModels.get(member.id) ?? null;
+  }
   teams.sort((a, b) => b.createdAt - a.createdAt);
   return { teams, errors };
 }
