@@ -6760,7 +6760,7 @@ function ProviderSettings({ projectId, onChanged }) {
     setProviderFilter("");
     scroller.current?.scrollTo(0, 0);
   };
-  const integrations = catalog?.integrations ?? [], providers = catalog?.providers ?? [], models = catalog?.models ?? [];
+  const integrations = catalog?.integrations ?? [], removedProviders = new Set(catalog?.preferences?.removedProviders ?? []), providers = (catalog?.providers ?? []).filter(provider => !removedProviders.has(provider.id)), models = (catalog?.models ?? []).filter(model => !removedProviders.has(model.providerID));
   const activeProviders = providers.filter((p) => models.some((m) => m.providerID === p.id) || integrations.find((i) => i.id === (p.integrationID ?? p.id))?.connections.length);
   const quick = recommended.flatMap((id) => {
     const integration = integrations.find((i) => i.id === id);
@@ -6847,6 +6847,7 @@ function ProviderSettings({ projectId, onChanged }) {
                 /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Settings2, { className: "h-4 w-4" }),
                 "\u7F16\u8F91\u6A21\u578B"
               ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "ghost", className: "text-rose-600", disabled: busy, onClick: () => { if (window.confirm(`移除模型来源“${provider.name}”？`)) void mutate(() => client.settings("/remove", { providerID: provider.id })); }, children: "移除来源" }),
               integration ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "ghost", className: "rounded-xl", onClick: () => setConnect(integration.id), children: "\u6DFB\u52A0\u8FDE\u63A5" }) : null,
               accounts.length && integration ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Button, { variant: "ghost", className: "ml-auto rounded-xl", onClick: () => setAccount(integration.id), children: [
                 /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Settings2, { className: "h-4 w-4" }),
@@ -6920,7 +6921,7 @@ function ProviderSettings({ projectId, onChanged }) {
         !integrations.some((i) => matches(`${i.name} ${i.id}`, providerQuery)) ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(EmptyState, { title: "\u672A\u627E\u5230\u5339\u914D\u63D0\u4F9B\u5546", description: "\u5C1D\u8BD5\u5176\u4ED6\u540D\u79F0\uFF0C\u6216\u4F7F\u7528\u81EA\u5B9A\u4E49\u670D\u52A1\u3002" }) : null
       ] })
     ] }) }),
-    selectedIntegration && catalog ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(ProviderConnectionDialog, { client, integration: selectedIntegration, directory: catalog.preferences.directory, onClose: () => setConnect(void 0), onConnected: update }, selectedIntegration.id) : null,
+    selectedIntegration && catalog ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(ProviderConnectionDialog, { client, integration: selectedIntegration, directory: catalog.preferences.directory, onClose: () => setConnect(void 0), onConnected: async () => { await client.settings("/restore", { providerID: selectedIntegration.id }); await update(); } }, selectedIntegration.id) : null,
     accountIntegration ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(ProviderAccountsDialog, { client, integration: accountIntegration, onChanged: update, onClose: () => setAccount(void 0) }, accountIntegration.id) : null,
     editor ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(ProviderModelsDialog, { providerID: editor, client, onClose: () => setEditor(void 0), onSaved: update }, editor) : null,
     custom ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(CustomProviderDialog, { client, existingIds: providers.map((p) => p.id), onClose: () => setCustom(false), onSaved: update }) : null
@@ -7959,7 +7960,100 @@ function RestartDshSettings({ view }) {
 }
 
 // src/client-opencode-provider.tsx
+function mountModelUsage(anchor, provider, sessionId) {
+  const trigger = anchor.closest('button[aria-haspopup="menu"]');
+  if (!trigger) return () => {};
+  let menu, footer, panel, controller, closeTimer, lastLoad = 0, disposed = false;
+  const observer = new MutationObserver(() => sync());
+  const setText = (parent, tag, text, className) => { const el = document.createElement(tag); if (className) el.className = className; el.textContent = text; parent.append(el); return el; };
+  const hide = () => { clearTimeout(closeTimer); panel?.remove(); panel = null; footer?.querySelector('button')?.setAttribute('aria-expanded', 'false'); };
+  const scheduleHide = () => { clearTimeout(closeTimer); closeTimer = setTimeout(hide, 200); };
+  const position = () => {
+    if (!panel || !footer) return;
+    const card = menu.getBoundingClientRect(), row = footer.getBoundingClientRect(), width = Math.min(320, window.innerWidth - 24);
+    panel.style.width = `${width}px`;
+    const right = card.right + 6, left = card.left - width - 6;
+    panel.style.left = `${Math.max(12, right + width <= window.innerWidth - 12 ? right : left >= 12 ? left : window.innerWidth - width - 12)}px`;
+    panel.style.top = `${Math.max(12, Math.min(row.top, window.innerHeight - panel.offsetHeight - 12))}px`;
+  };
+  const draw = value => {
+    if (!panel) return;
+    panel.replaceChildren();
+    const heading = document.createElement('div'); heading.className = 'studio-usage-heading'; panel.append(heading);
+    setText(heading, 'div', '用量', 'studio-usage-title');
+    const refresh = document.createElement('button'); refresh.type = 'button'; refresh.className = 'studio-usage-refresh'; refresh.textContent = '刷新';
+    refresh.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); void load(true); }); heading.append(refresh);
+    if (value.plan) setText(panel, 'div', `订阅：${value.plan}`, 'studio-usage-meta');
+    for (const group of value.groups || []) {
+      const section = document.createElement('section'); section.className = 'studio-usage-group'; panel.append(section);
+      setText(section, 'div', group.title, 'studio-usage-group-title');
+      for (const window of group.windows || []) {
+        const row = document.createElement('div'); row.className = 'studio-usage-window'; section.append(row);
+        const description = document.createElement('div'); description.className = 'studio-usage-window-label'; row.append(description);
+        setText(description, 'div', window.label);
+        if (window.resetAt) setText(description, 'div', `重置于 ${new Date(window.resetAt).toLocaleString()}`, 'studio-usage-meta');
+        const amount = document.createElement('div'); amount.className = 'studio-usage-amount'; row.append(amount);
+        setText(amount, 'span', `剩余 ${Math.round(window.remainingPercent)}%`);
+        const dot = document.createElement('span'); dot.className = 'studio-usage-ring'; dot.style.setProperty('--usage-pct', `${window.remainingPercent}%`); amount.append(dot);
+        if (window.checkedAt) setText(description, 'div', `查询于 ${new Date(window.checkedAt).toLocaleString()}`, 'studio-usage-meta');
+      }
+    }
+    if (value.message) setText(panel, 'div', value.message, 'studio-usage-meta');
+    position();
+  };
+  const load = async (force = false) => {
+    if (!force && Date.now() - lastLoad < 30000 && footer?._usageValue) { draw(footer._usageValue); return; }
+    controller?.abort(); controller = new AbortController();
+    draw({ groups: [], message: '正在读取用量…' });
+    try {
+      const response = await fetch('/api/v1/models/provider-settings/usage', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider, sessionId, refresh: force }), signal: controller.signal });
+      const value = await response.json();
+      if (!response.ok) throw new Error(value.message || '用量查询失败。');
+      if (!footer || disposed) return;
+      footer._usageValue = value; lastLoad = Date.now(); draw(value);
+    } catch (error) { if (error?.name !== 'AbortError') draw({ ...(footer?._usageValue ?? { groups: [] }), message: `${String(error?.message || '用量查询失败。')}${footer?._usageValue ? ' 显示上次查询结果。' : ''}` }); }
+  };
+  const show = () => {
+    clearTimeout(closeTimer);
+    if (!panel) {
+      panel = document.createElement('div'); panel.className = 'studio-usage-panel'; panel.setAttribute('role', 'region'); panel.setAttribute('aria-label', '模型用量');
+      panel.addEventListener('pointerenter', () => clearTimeout(closeTimer)); panel.addEventListener('pointerleave', scheduleHide);
+      panel.addEventListener('pointerdown', event => event.stopPropagation());
+      panel.addEventListener('mousedown', event => { event.preventDefault(); event.stopPropagation(); });
+      document.body.append(panel);
+    }
+    footer?.querySelector('button')?.setAttribute('aria-expanded', 'true');
+    void load();
+  };
+  const sync = () => {
+    if (disposed) return;
+    const current = trigger.getAttribute('aria-expanded') === 'true' ? document.getElementById(trigger.getAttribute('aria-controls')) : null;
+    const choices = current?.querySelector('[role="menuitemradio"]');
+    if (!current || !choices) { hide(); footer?.remove(); footer = null; menu = current; return; }
+    if (footer && footer.parentElement === current) return;
+    hide(); footer?.remove(); menu = current;
+    footer = document.createElement('div'); footer.className = 'studio-usage-footer';
+    const button = document.createElement('button'); button.type = 'button'; button.setAttribute('role', 'menuitem'); button.setAttribute('aria-haspopup', 'true'); button.setAttribute('aria-expanded', 'false');
+    button.innerHTML = '<span aria-hidden="true">◴</span><span>查看用量</span><span aria-hidden="true">›</span>';
+    button.addEventListener('pointerenter', show); button.addEventListener('focus', show); button.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); show(); });
+    button.addEventListener('keydown', event => { if (event.key === 'Escape') { hide(); event.stopPropagation(); } });
+    footer.addEventListener('pointerleave', scheduleHide); footer.append(button); current.append(footer);
+  };
+  const triggerObserver = new MutationObserver(() => {
+    observer.disconnect();
+    if (trigger.getAttribute('aria-expanded') === 'true') observer.observe(document.body, { childList: true, subtree: true });
+    sync();
+  });
+  triggerObserver.observe(trigger, { attributes: true, attributeFilter: ['aria-expanded', 'aria-controls'] });
+  if (trigger.getAttribute('aria-expanded') === 'true') observer.observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('resize', position); window.addEventListener('scroll', position, true); sync();
+  return () => { disposed = true; observer.disconnect(); triggerObserver.disconnect(); controller?.abort(); hide(); footer?.remove(); window.removeEventListener('resize', position); window.removeEventListener('scroll', position, true); };
+}
+
 function CopilotModelLabel({ provider, model, placement, selected, sessionId }) {
+  const usageAnchor = import_react9.useRef(null);
+  const usageEnabled = selected && placement === "trigger" && provider.id === "opencode:openai";
+  import_react9.useEffect(() => usageEnabled && usageAnchor.current ? mountModelUsage(usageAnchor.current, provider.id, sessionId) : undefined, [usageEnabled, provider.id, sessionId]);
   const enabled = provider.id === "opencode:github-copilot" && model.id === "auto" && selected && !!sessionId;
   const [resolved, setResolved] = import_react9.useState(null);
   import_react9.useEffect(() => {
@@ -7983,10 +8077,10 @@ function CopilotModelLabel({ provider, model, placement, selected, sessionId }) 
   }, [enabled, sessionId]);
   const name = enabled && resolved?.sessionId === sessionId ? `${model.name} (${resolved.model})` : model.name;
   const badge = model.badge;
-  if (!badge) return import_react9.createElement("span", null, name);
+  if (!badge) return import_react9.createElement("span", { ref: usageAnchor }, name);
   const text = typeof badge.text === "string" ? badge.text : badge.text?.[document.documentElement.lang] ?? badge.text?.["zh-CN"] ?? badge.text?.en ?? "";
   const tag = import_react9.createElement("span", { className: "studio-model-label-badge", "data-tone": badge.tone }, text);
-  return import_react9.createElement("span", null, placement === "trigger" ? tag : null, placement === "trigger" ? " " : null, name, placement !== "trigger" ? " " : null, placement !== "trigger" ? tag : null);
+  return import_react9.createElement("span", { ref: usageAnchor }, placement === "trigger" ? tag : null, placement === "trigger" ? " " : null, name, placement !== "trigger" ? " " : null, placement !== "trigger" ? tag : null);
 }
 var inject = ["slots"];
 function apply(ctx) {
@@ -7998,6 +8092,23 @@ function apply(ctx) {
       .studio-model-label-badge[data-tone="info"] { color:#3566c9; background:#eaf1ff; }
       .studio-model-label-badge[data-tone="success"] { color:#24834a; background:#e9f7ee; }
       .studio-model-label-badge[data-tone="warning"] { color:#a56200; background:#fff3dd; }
+      .studio-usage-footer { flex:0 0 auto; border-top:1px solid var(--dsw-alias-border-l1, #e5e7eb); margin-top:4px; padding-top:4px; }
+      .studio-usage-footer button { display:flex; align-items:center; gap:8px; width:100%; min-height:34px; padding:5px 8px; border:0; border-radius:6px; background:transparent; color:inherit; font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+      .studio-usage-footer button:hover, .studio-usage-footer button:focus-visible { background:var(--dsw-alias-interactive-bg-hover, #f1f2f4); outline:none; }
+      .studio-usage-footer button span:nth-child(2) { flex:1; }
+      .studio-usage-footer button span:last-child { font-size:18px; color:var(--dsw-alias-label-tertiary, #888); }
+      .studio-usage-panel { position:fixed; z-index:1200; box-sizing:border-box; max-height:min(440px, calc(100vh - 24px)); overflow:auto; padding:14px; border:1px solid var(--dsw-alias-border-l1, #e5e7eb); border-radius:12px; background:var(--dsw-alias-bg-base, #fff); color:var(--dsw-alias-label-primary, #17191d); box-shadow:0 8px 24px #0002; font-size:13px; line-height:1.45; }
+      .studio-usage-title { color:var(--dsw-alias-label-tertiary, #858b95); margin-bottom:8px; }
+      .studio-usage-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+      .studio-usage-refresh { border:0; padding:2px 4px; color:var(--dsw-alias-label-tertiary, #858b95); background:transparent; font:inherit; font-size:12px; cursor:pointer; }
+      .studio-usage-group + .studio-usage-group { margin-top:14px; }
+      .studio-usage-group-title { font-weight:600; margin-bottom:6px; }
+      .studio-usage-window { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding:3px 0; }
+      .studio-usage-window-label, .studio-usage-meta { color:var(--dsw-alias-label-tertiary, #858b95); }
+      .studio-usage-meta { font-size:12px; }
+      .studio-usage-amount { display:flex; align-items:center; gap:7px; white-space:nowrap; color:var(--dsw-alias-label-tertiary, #858b95); }
+      .studio-usage-ring { width:14px; height:14px; border-radius:50%; background:conic-gradient(#4e9850 var(--usage-pct), #d6dbd6 0); position:relative; }
+      .studio-usage-ring:after { content:""; position:absolute; inset:2px; border-radius:50%; background:var(--dsw-alias-bg-base, #fff); }
     `;
     document.head.append(style);
     return () => style.remove();

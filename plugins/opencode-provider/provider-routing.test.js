@@ -66,3 +66,25 @@ test('provider directory preserves and unregisters routes as the real discovery 
   connected = true; await directory.sync()
   assert.equal(directory.listModels().find(row => row.nativeProviderId === 'github-copilot').models[0].id, 'auto')
 })
+
+test('removing a source updates its configuration, default and discovery filter; it can be restored', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const vm = await import('node:vm')
+  const source = await readFile(new URL('./index.js', import.meta.url), 'utf8')
+  const start = source.indexOf('var ProviderDirectory = class'), end = source.indexOf('\nfunction json8(', start)
+  const context = vm.createContext({ path100: { join: (...parts) => parts.join('/') }, reconcileProviderRecords })
+  vm.runInContext(source.slice(start, end) + '\nglobalThis.Directory = ProviderDirectory', context)
+  let preferences = { hidden: ['example/a', 'other/b'], defaultModel: 'example/a', removedProviders: [] }
+  const changes = []
+  const host = { directory: '/tmp', configure: async (...args) => changes.push(args), api: { provider: { list: async () => ({ data: [{ id: 'example' }] }) } } }
+  const directory = new context.Directory('/tmp'); directory.host = async () => host; directory.preferences = async () => preferences
+  directory.updateSettings = async patch => { preferences = { ...preferences, ...patch } }
+  directory.records = [{ nativeProviderId: 'example' }, { nativeProviderId: 'other' }]
+  await directory.removeSource('example')
+  assert.deepEqual(JSON.parse(JSON.stringify(changes)), [['example', null]])
+  assert.deepEqual(JSON.parse(JSON.stringify(preferences)), { hidden: ['other/b'], defaultModel: null, removedProviders: ['example'] })
+  assert.equal(directory.records.length, 1)
+  await directory.restoreSource('example')
+  assert.deepEqual(JSON.parse(JSON.stringify(preferences.removedProviders)), [])
+  await assert.rejects(directory.removeSource('../bad'), /无效/)
+})

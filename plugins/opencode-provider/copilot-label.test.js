@@ -8,7 +8,7 @@ test('model label updates for the current session and cleans up when it changes'
   const start = source.indexOf('function CopilotModelLabel('), end = source.indexOf('\nvar inject = ["slots"]', start)
   assert.ok(start > 0 && end > start)
   let value, cleanup, effect, requested, interval, aborted = false
-  const react = { useState: initial => [value ?? initial, next => { value = next }], useEffect: fn => { effect = fn }, createElement: (tag, props, ...children) => ({ tag, props, children }) }
+  const react = { useRef: () => ({ current: null }), useState: initial => [value ?? initial, next => { value = next }], useEffect: fn => { effect = fn }, createElement: (tag, props, ...children) => ({ tag, props, children }) }
   const context = vm.createContext({ import_react9: react, AbortController, document: { documentElement: { lang: 'en' } }, setInterval: fn => { interval = fn; return 1 }, clearInterval: () => { interval = undefined }, fetch: async (url, options) => { requested = url; options.signal.addEventListener('abort', () => { aborted = true }); return { ok: true, json: async () => ({ model: 'mai-code-2-flash' }) } } })
   vm.runInContext(source.slice(start, end) + '\nglobalThis.render = CopilotModelLabel', context)
   const props = { provider: { id: 'opencode:github-copilot' }, model: { id: 'auto', name: 'Auto' }, sessionId: 'session one', placement: 'trigger', selected: true }

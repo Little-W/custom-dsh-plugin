@@ -1,9 +1,9 @@
 {
   "name": "@agent-studio/plugin-opencode-provider",
-  "version": "0.1.30",
+  "version": "0.1.39",
   "type": "module",
   "scripts": {
-    "test:recovery": "node --test native-request.test.js native-service.test.js native-session.test.js provider-failure.test.js provider-retry.integration.test.js openai-web-search.test.js copilot-auto.test.js copilot-label.test.js provider-routing.test.js openai-models.test.js codex-search.test.js account-quota-client.test.js",
+    "test:recovery": "node --test legacy-plugin-cleanup.test.js model-usage.test.js native-request.test.js native-service.test.js native-session.test.js provider-failure.test.js provider-retry.integration.test.js openai-web-search.test.js copilot-auto.test.js copilot-label.test.js provider-routing.test.js openai-models.test.js codex-search.test.js account-quota-client.test.js",
     "test:native": "node ../../scripts/test-opencode-native-request.mjs"
   },
   "description": "连接并管理 OpenCode 提供的 AI 模型；Claude 模型也可通过工作台内置的兼容服务使用。",
@@ -24,6 +24,8 @@
     "README.md",
     "provider-runtime.js",
     "native-request.js",
+    "model-usage.js",
+    "legacy-plugin-cleanup.js",
     "free-model-probe.mjs",
     "probe-dsh-tools.mjs",
     "native-session-client.js",

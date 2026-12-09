@@ -1,8 +1,10 @@
 import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);
+import { removeLegacyPluginRegistration } from './legacy-plugin-cleanup.js';
 import { createOpenAIWebSearchRequest, openAIWebSearchError, parseOpenAIWebSearchResponse, extractOpenAIWebSearchResult, readOpenAIWebSearchBody } from './openai-web-search.js';
 import { OPENCODE_APP, openCodeRequestHeaders } from './provider-runtime.js';
 import { createNativeSessionStore, dshSystemInstructions, dshExecutionBoundary, dshGenerationOptions } from './native-request.js';
 import { createNativeSessionClient } from './native-session-client.js';
+import { codexUsage } from './model-usage.js';
 import { usesNativeFreeSession } from './native-session-history.js';
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -446700,6 +446702,7 @@ init_provider();
 init_model();
 async function createProviderHost(root9, directory, options11 = {}) {
   await mkdir6(root9, { recursive: true, mode: 448 });
+  await removeLegacyPluginRegistration(root9);
   let catalog;
   const runtime7 = ManagedRuntime_exports.make(createEmbeddedRoutes2({
     app: OPENCODE_APP,
@@ -446803,7 +446806,10 @@ async function createProviderHost(root9, directory, options11 = {}) {
       if (expectedRevision !== void 0 && revisionOf({ legacy: existing.provider?.[providerID12] ?? {}, native: existing.providers?.[providerID12] ?? {} }) !== expectedRevision) throw new Error("MODEL_CONFIG_CONFLICT: \u6A21\u578B\u914D\u7F6E\u5DF2\u66F4\u65B0\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00\u540E\u4FEE\u6539\u3002");
       const temporary = `${file6}.${randomUUID8()}.tmp`;
       try {
-        await writeFile4(temporary, JSON.stringify({ ...existing, provider: { ...existing.provider, [providerID12]: config21 } }, null, 2), { mode: 384 });
+        const legacy = { ...existing.provider }, native = { ...existing.providers };
+        if (config21 === null) { delete legacy[providerID12]; delete native[providerID12]; }
+        else legacy[providerID12] = config21;
+        await writeFile4(temporary, JSON.stringify({ ...existing, provider: legacy, ...(existing.providers ? { providers: native } : {}) }, null, 2), { mode: 384 });
         await rename6(temporary, file6);
       } finally {
         await rm3(temporary, { force: true });
@@ -446885,6 +446891,25 @@ async function createProviderHost(root9, directory, options11 = {}) {
     });
     try { return await reader.read({ signal }); } finally { reader.clear(); }
   };
+  const currentModelUsage = async (provider, sessionId, signal) => {
+    if (provider === "opencode:openai") {
+      const active = await openAIDirectCredential(signal);
+      if (!active || !["chatgpt-browser", "chatgpt-headless"].includes(active.methodID) || !active.accountId) {
+        return { groups: [], message: "当前 OpenAI 连接未使用 Codex 订阅授权，无法读取订阅用量。" };
+      }
+      const read = async ({ signal } = {}) => {
+        const value = await openAIDirectCredential(signal);
+        return value && ["chatgpt-browser", "chatgpt-headless"].includes(value.methodID) && value.accountId
+          ? { type: "oauth", access: value.access, accountId: value.accountId } : undefined;
+      };
+      const reader = createCodexUsageReader({ getAuth: async ({ signal } = {}) => {
+        const value = await read({ signal });
+        return value ? { auth: { apiKey: value.access } } : undefined;
+      }, readCredential: read });
+      try { return codexUsage(await reader.read({ signal })); } finally { reader.clear(); }
+    }
+    throw new Error("当前模型来源不支持用量查询。");
+  };
   const openAIDirectConfigured = async (signal) => {
     const auth12 = await openAIDirectCredential(signal);
     return auth12?.methodID === "chatgpt-token-sharing" && Array.isArray(auth12.scopes) && auth12.scopes.includes("chatgpt.tokens.use.direct") || ["chatgpt-browser", "chatgpt-headless"].includes(auth12?.methodID) && !!auth12?.accountId;
@@ -446938,7 +446963,7 @@ async function createProviderHost(root9, directory, options11 = {}) {
       known.add(key5);
     }
   }));
-  return { runtime: runtime7, api, fetch: fetchNative, resolve: resolve20, prepareRequest, nativeEngine, configure: configure40, providerConfiguration, configuredModelLimits, templates, refresh: refresh6, credentials, importCredentials, activeIntegrations, copilotCredential, openAIDirectCredential, codexAccountUsage, openAIDirectConfigured, openAIWebSearch, directory, close: async () => {
+  return { runtime: runtime7, api, fetch: fetchNative, resolve: resolve20, prepareRequest, nativeEngine, configure: configure40, providerConfiguration, configuredModelLimits, templates, refresh: refresh6, credentials, importCredentials, activeIntegrations, copilotCredential, openAIDirectCredential, codexAccountUsage, currentModelUsage, openAIDirectConfigured, openAIWebSearch, directory, close: async () => {
     await nativeEngine.close();
     await configurationWrites;
     await runtime7.dispose();
@@ -447499,7 +447524,8 @@ var ProviderDirectory = class {
     if (templates.some(template => template.info.id === "github-copilot")) missing.add("github-copilot");
     for (const record of next2) missing.delete(record.nativeProviderId);
     const active = missing.size ? await host2.activeIntegrations([...missing]) : [];
-    this.records = reconcileProviderRecords(this.records, next2, templates, active);
+    const removed = new Set(settings.removedProviders ?? []);
+    this.records = reconcileProviderRecords(this.records, next2, templates, active).filter(record => !removed.has(record.nativeProviderId));
   }
   listModels() {
     return this.records.map((record6) => ({ ...record6, models: record6.models.map((model60) => ({ ...model60 })) }));
@@ -447514,6 +447540,20 @@ var ProviderDirectory = class {
     this.writeQueue = next2.catch(() => {
     });
     await next2;
+  }
+  async removeSource(providerID12) {
+    if (typeof providerID12 !== "string" || !/^[\w.-]+$/.test(providerID12)) throw new Error("模型来源标识无效");
+    const host2 = await this.host();
+    const providers = await host2.api.provider.list({ location: { directory: host2.directory } });
+    if (!providers.data.some(item => item.id === providerID12)) throw new Error("模型来源不存在");
+    const current = await this.preferences();
+    await host2.configure(providerID12, null);
+    await this.updateSettings({ removedProviders: [...new Set([...(current.removedProviders ?? []), providerID12])], hidden: (current.hidden ?? []).filter(id => !id.startsWith(`${providerID12}/`)), ...(current.defaultModel?.startsWith(`${providerID12}/`) ? { defaultModel: null } : {}) });
+    this.records = this.records.filter(item => item.nativeProviderId !== providerID12);
+  }
+  async restoreSource(providerID12) {
+    const current = await this.preferences();
+    if (current.removedProviders?.includes(providerID12)) await this.updateSettings({ removedProviders: current.removedProviders.filter(id => id !== providerID12) });
   }
   async setVisibility(hidden2) {
     await this.updateSettings({ hidden: hidden2 });
@@ -447599,6 +447639,14 @@ function registerProviderRoutes(ctx, server, core, refresh6, adapter) {
         return json8(res, { directory: host2.directory, templateIDs: (await host2.templates()).map((provider37) => provider37.info.id), modelLimits: await host2.configuredModelLimits(), ...await core.preferences() });
       }
       if (req.method !== "POST") return json8(res, { message: "Method not allowed" }, 405);
+      if (action === "provider-settings/usage") {
+        if (typeof data5?.provider !== "string" || (data5.sessionId != null && (typeof data5.sessionId !== "string" || data5.sessionId.length > 256))) return json8(res, { message: "请求参数无效。" }, 400);
+        const abort = new AbortController();
+        const disconnected = () => abort.abort();
+        res.once("close", disconnected);
+        try { return json8(res, await host2.currentModelUsage(data5.provider, data5.sessionId, abort.signal)); }
+        finally { res.off("close", disconnected); }
+      }
       if (action === "provider-settings/codex-usage") {
         const abort = new AbortController();
         const disconnected = () => abort.abort();
@@ -447617,7 +447665,9 @@ function registerProviderRoutes(ctx, server, core, refresh6, adapter) {
         }
       }
       if (action === "provider-settings/models") return json8(res, await saveProviderModels(host2, { providerID: String(data5?.providerID ?? ""), revision: String(data5?.revision ?? ""), models: data5?.models }));
-      if (action === "provider-settings/refresh") await host2.refresh();
+      if (action === "provider-settings/remove") await core.removeSource(data5?.providerID);
+      else if (action === "provider-settings/restore") await core.restoreSource(String(data5?.providerID ?? ""));
+      else if (action === "provider-settings/refresh") await host2.refresh();
       else if (action === "provider-settings/visibility") {
         if (!Array.isArray(data5?.hidden) || !data5.hidden.every((value9) => typeof value9 === "string")) return json8(res, { message: "hidden \u5FC5\u987B\u662F\u6A21\u578B ID \u5217\u8868" }, 400);
         await core.setVisibility(data5.hidden);
@@ -447630,6 +447680,7 @@ function registerProviderRoutes(ctx, server, core, refresh6, adapter) {
         if (!/^[\w.-]+$/.test(data5?.providerID ?? "") || !/^https?:\/\//.test(data5?.config?.options?.baseURL ?? "") || !data5?.config?.models || !Object.keys(data5.config.models).length || !String(data5?.name ?? "").trim()) return json8(res, { message: "\u81EA\u5B9A\u4E49\u63D0\u4F9B\u5546\u914D\u7F6E\u4E0D\u5B8C\u6574" }, 400);
         validateModelEdits(Object.entries(data5.config.models).map(([id43, value9]) => ({ id: id43, context: value9?.limit?.context || null, output: value9?.limit?.output || null })));
         await host2.configure(data5.providerID, { ...data5.config, name: data5.name });
+        await core.restoreSource(data5.providerID);
         if (data5.key) await host2.api.integration.connect.key({ integrationID: data5.providerID, key: data5.key, location: { directory: host2.directory } });
       } else return json8(res, { message: "Not found" }, 404);
       await refresh6();
